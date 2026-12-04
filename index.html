@@ -1,0 +1,2091 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Paper Trader">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230d1117'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' font-size='20'>📈</text></svg>">
+
+<title>Paper Trader — Backtest</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{width:100%;height:100%;background:#0d1117;font-family:'SFMono-Regular',Consolas,'Liberation Mono',monospace;color:#e6edf3;overflow:hidden;user-select:none;-webkit-user-select:none;}
+#app{display:flex;flex-direction:column;width:100%;height:100dvh;padding-bottom:env(safe-area-inset-bottom);}
+/* Topbar */
+#topbar{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;padding-top:calc(5px + env(safe-area-inset-top));background:#161b22;border-bottom:1px solid #30363d;flex-shrink:0;gap:6px;}
+#topbar-left{display:flex;align-items:center;gap:6px;min-width:0;flex:1;}
+#sym-sel{background:#21262d;border:1px solid #30363d;color:#e6edf3;padding:3px 6px;border-radius:6px;font-size:12px;font-family:inherit;-webkit-appearance:none;max-width:110px;min-width:0;}
+#cur-price{font-size:16px;font-weight:700;color:#3fb950;flex-shrink:0;}
+#cur-change{font-size:10px;color:#3fb950;flex-shrink:0;}
+#topbar-right{display:flex;align-items:center;gap:5px;flex-shrink:0;}
+#tf-sel{background:#21262d;border:1px solid #30363d;color:#e6edf3;padding:3px 5px;border-radius:6px;font-size:11px;font-family:inherit;-webkit-appearance:none;}
+#acct-badge{font-size:10px;background:#21262d;border:1px solid #30363d;border-radius:6px;padding:3px 7px;color:#8b949e;cursor:pointer;white-space:nowrap;max-width:95px;overflow:hidden;text-overflow:ellipsis;}
+#acct-badge.live{border-color:#1f6feb;color:#79c0ff;}
+/* Nav */
+#nav-bar{display:flex;background:#161b22;border-bottom:1px solid #30363d;flex-shrink:0;}
+.nav-tab{flex:1;padding:6px 0;text-align:center;font-size:11px;font-weight:600;color:#8b949e;cursor:pointer;border-bottom:2px solid transparent;}
+.nav-tab.active{color:#e6edf3;border-bottom-color:#1f6feb;}
+/* Screens */
+.screen{display:none;flex-direction:column;flex:1;min-height:0;overflow:hidden;}
+.screen.active{display:flex;}
+/* Chart screen */
+#ohlc-bar{padding:2px 10px;background:#0d1117;font-size:10px;color:#8b949e;border-bottom:1px solid #161b22;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;min-height:17px;line-height:17px;}
+#chart-wrap{flex:1;position:relative;overflow:hidden;min-height:0;}
+#main-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair;}
+/* Position panel overlay */
+#pos-panel{position:absolute;top:52px;left:4px;z-index:21;background:rgba(13,17,23,.9);border:1px solid #30363d;border-radius:8px;padding:6px 10px;backdrop-filter:blur(4px);display:none;min-width:140px;}
+#pos-panel.show{display:block;}
+.pp-badge{font-size:11px;font-weight:700;display:inline-block;padding:1px 6px;border-radius:4px;margin-bottom:4px;}
+.pp-badge.long{background:rgba(63,185,80,.2);color:#3fb950;border:1px solid rgba(63,185,80,.4);}
+.pp-badge.short{background:rgba(248,81,73,.2);color:#f85149;border:1px solid rgba(248,81,73,.4);}
+.pp-row{display:flex;justify-content:space-between;gap:8px;font-size:9px;color:#8b949e;}
+.pp-val{color:#e6edf3;font-weight:600;}
+.pp-pnl{font-size:13px;font-weight:700;margin-top:4px;}
+.pp-pnl.pos{color:#3fb950;}.pp-pnl.neg{color:#f85149;}.pp-pnl.zero{color:#8b949e;}
+/* Replay bar */
+#replay-bar{display:none;flex-shrink:0;background:#161b22;border-top:1px solid #30363d;padding:5px 8px;gap:4px;align-items:center;}
+#replay-bar.show{display:flex;}
+.rb-btn{background:#21262d;border:1px solid #30363d;color:#e6edf3;border-radius:5px;padding:4px 7px;font-size:12px;cursor:pointer;font-family:inherit;min-height:28px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.rb-btn:active{background:#30363d;}
+#rb-play{border-color:#1f6feb;color:#79c0ff;}
+#rb-play.paused{border-color:#30363d;color:#e6edf3;}
+#rb-play.playing{background:rgba(31,111,235,.15);}
+#replay-prog-wrap{flex:1;background:#21262d;border-radius:3px;height:5px;cursor:pointer;position:relative;min-width:30px;}
+#replay-prog-fill{height:100%;background:#1f6feb;border-radius:3px;max-width:100%;}
+#replay-speed{background:#21262d;border:1px solid #30363d;color:#e6edf3;border-radius:5px;font-size:10px;font-family:inherit;padding:3px 4px;height:28px;}
+#replay-date-lbl{font-size:9px;color:#484f58;flex-shrink:0;white-space:nowrap;}
+/* Toolbar */
+#toolbar{background:#161b22;border-top:1px solid #30363d;padding:6px 8px 4px;flex-shrink:0;}
+#start-area{display:flex;gap:6px;}
+#btn-start{flex:1;padding:11px;background:#1f6feb;border:none;border-radius:6px;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;}
+#btn-start:disabled{opacity:.5;cursor:default;}
+#trade-area{display:none;}
+#btn-row1{display:flex;gap:4px;align-items:center;flex-wrap:wrap;}
+.btn{border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;font-family:inherit;padding:9px 4px;flex:1;border:1px solid;white-space:nowrap;min-width:0;line-height:1;min-height:36px;}
+#btn-buy-mkt{background:#0d3d1a;border-color:#3fb950;color:#3fb950;}
+#btn-sell-mkt{background:#3d1010;border-color:#f85149;color:#f85149;}
+#btn-buy-lmt{background:#0a2e13;border-color:rgba(63,185,80,.5);color:rgba(63,185,80,.8);}
+#btn-sell-lmt{background:#2e0a0a;border-color:rgba(248,81,73,.5);color:rgba(248,81,73,.8);}
+#btn-cancel-lmt{background:#1a1a2e;border-color:#6e40c9;color:#c084fc;display:none;}
+#btn-close-pos{background:#4b1c1c;border-color:#f85149;color:#f85149;display:none;}
+#btn-conf{background:#1f6feb;border:none;color:#fff;font-weight:700;}
+#btn-canc{background:transparent;border-color:#30363d;color:#8b949e;}
+#qty-wrap{display:flex;align-items:center;gap:4px;flex-shrink:0;}
+#qty-wrap label{font-size:10px;color:#8b949e;}
+#qty{width:44px;background:#21262d;border:1px solid #30363d;color:#e6edf3;padding:5px 3px;border-radius:6px;font-size:16px;font-family:inherit;text-align:center;}
+#qty::-webkit-outer-spin-button,#qty::-webkit-inner-spin-button{-webkit-appearance:none;}
+#qty{-moz-appearance:textfield;}
+#sl-tp-row{display:flex;align-items:center;gap:5px;margin-top:5px;}
+#sl-tp-row label{font-size:10px;color:#8b949e;flex-shrink:0;}
+.price-inp{flex:1;background:#21262d;border:1px solid;color:#e6edf3;padding:5px 4px;border-radius:6px;font-size:14px;font-family:inherit;min-width:0;text-align:center;}
+#inp-sl{border-color:rgba(248,81,73,.5);}
+#inp-tp{border-color:rgba(63,185,80,.5);}
+#conf-area{display:none;gap:4px;align-items:center;width:100%;margin-top:5px;}
+#lm-label{font-size:10px;color:#f0883e;flex-shrink:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#status{font-size:10px;color:#8b949e;min-height:14px;margin-top:3px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+/* List screens */
+#screen-symbols,#screen-accounts{overflow-y:auto;-webkit-overflow-scrolling:touch;}
+.s-page{padding:10px 12px 20px;}
+.s-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;}
+.s-header h2{font-size:13px;font-weight:700;color:#e6edf3;}
+.s-add-btn{background:#1f6feb;border:none;border-radius:6px;color:#fff;font-size:12px;font-weight:700;padding:7px 12px;cursor:pointer;font-family:inherit;}
+.item-card{background:#161b22;border:1px solid #21262d;border-radius:8px;padding:10px 12px;margin-bottom:8px;transition:border-color .15s;}
+.item-card.active-item{border-color:#1f6feb;}
+.item-name{font-size:13px;font-weight:700;color:#e6edf3;}
+.item-sub{font-size:10px;color:#8b949e;margin-top:3px;line-height:1.5;}
+.item-actions{display:flex;gap:5px;margin-top:8px;flex-wrap:wrap;}
+.ia{padding:5px 10px;border-radius:5px;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;border:1px solid;background:transparent;}
+.ia-blue{border-color:#1f6feb;color:#79c0ff;}
+.ia-green{border-color:#3fb950;color:#3fb950;}
+.ia-orange{border-color:#f0883e;color:#f0883e;}
+.ia-red{border-color:#f85149;color:#f85149;}
+.ia-gray{border-color:#30363d;color:#8b949e;}
+.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;}
+.stat-box{background:#0d1117;border-radius:6px;padding:8px 10px;text-align:center;}
+.stat-val{font-size:15px;font-weight:700;}
+.stat-val.pos{color:#3fb950;}.stat-val.neg{color:#f85149;}.stat-val.neu{color:#e6edf3;}.stat-val.warn{color:#f0883e;}
+.stat-lbl{font-size:9px;color:#484f58;margin-top:2px;}
+.trade-item{display:flex;align-items:center;padding:5px 7px;background:#0d1117;border-radius:5px;margin-bottom:3px;font-size:10px;gap:6px;}
+.ti-side{font-weight:700;width:34px;flex-shrink:0;}
+.ti-side.buy{color:#3fb950;}.ti-side.sell{color:#f85149;}
+.ti-info{flex:1;color:#8b949e;}
+.ti-pnl{font-weight:700;flex-shrink:0;}
+.ti-pnl.pos{color:#3fb950;}.ti-pnl.neg{color:#f85149;}
+.ti-reason{font-size:8px;color:#484f58;flex-shrink:0;}
+/* Modal */
+#modal{position:fixed;inset:0;background:rgba(13,17,23,.93);z-index:500;display:none;align-items:center;justify-content:center;padding:16px;}
+#modal.show{display:flex;}
+#modal-box{background:#161b22;border:1px solid #30363d;border-radius:12px;width:100%;max-width:390px;max-height:85vh;display:flex;flex-direction:column;}
+#modal-title{padding:14px 16px 10px;font-size:14px;font-weight:700;border-bottom:1px solid #21262d;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;}
+#modal-close{background:transparent;border:none;color:#8b949e;font-size:18px;cursor:pointer;padding:0 2px;font-family:inherit;}
+#modal-body{padding:14px 16px;overflow-y:auto;flex:1;}
+#modal-footer{padding:10px 16px;border-top:1px solid #21262d;display:flex;gap:8px;flex-shrink:0;}
+.m-row{margin-bottom:12px;}
+.m-row label{display:block;font-size:11px;color:#8b949e;margin-bottom:5px;}
+.m-inp{width:100%;background:#21262d;border:1px solid #30363d;color:#e6edf3;padding:10px;border-radius:6px;font-size:16px;font-family:inherit;}
+.m-inp:focus{outline:none;border-color:#1f6feb;}
+.m-btn{flex:1;padding:10px;border-radius:6px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;border:none;}
+.m-btn-p{background:#1f6feb;color:#fff;}
+.m-btn-r{background:rgba(248,81,73,.15);border:1px solid #f85149;color:#f85149;}
+.m-btn-g{background:transparent;border:1px solid #30363d;color:#8b949e;}
+.m-hint{font-size:11px;color:#484f58;margin-top:4px;line-height:1.4;}
+.m-acc-item{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:#21262d;border-radius:8px;margin-bottom:6px;cursor:pointer;border:1px solid transparent;}
+.m-acc-item:hover{border-color:#30363d;}
+.m-acc-item.sel{border-color:#1f6feb;background:rgba(31,111,235,.1);}
+.m-acc-name{font-size:13px;font-weight:700;}
+.m-acc-bal{font-size:11px;color:#8b949e;}
+/* Loading */
+#loading{position:fixed;inset:0;background:rgba(13,17,23,.95);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:999;}
+#loading.hide{display:none;}
+#loading p{font-size:13px;color:#8b949e;}
+.sp{width:32px;height:32px;border:3px solid #30363d;border-top-color:#1f6feb;border-radius:50%;animation:sp .8s linear infinite;}
+@keyframes sp{to{transform:rotate(360deg)}}
+.empty-state{text-align:center;padding:32px 16px;color:#484f58;font-size:12px;line-height:2;}
+.hint{font-size:11px;color:#484f58;margin-top:3px;line-height:1.4;}
+/* Stats dashboard — always visible top-left of chart */
+#stats-dash{position:absolute;top:4px;left:4px;z-index:22;background:rgba(13,17,23,.88);border:1px solid #21262d;border-radius:8px;padding:5px 9px;backdrop-filter:blur(4px);pointer-events:none;display:none;}
+#stats-dash.show{display:block;}
+.sd-row{display:flex;gap:14px;flex-wrap:wrap;}
+.sd-item{display:flex;flex-direction:column;align-items:center;min-width:36px;}
+.sd-val{font-size:12px;font-weight:700;line-height:1.2;}
+.sd-val.pos{color:#3fb950;}.sd-val.neg{color:#f85149;}.sd-val.neu{color:#e6edf3;}.sd-val.warn{color:#f0883e;}
+/* Chart overlay buttons — bottom right corner */
+#chart-btns{position:absolute;bottom:8px;right:6px;z-index:22;display:flex;flex-direction:column;gap:4px;}
+#chart-btns button{width:28px;height:28px;border-radius:6px;border:1px solid #30363d;background:rgba(22,27,34,.9);color:#8b949e;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);transition:border-color .15s,color .15s;font-family:inherit;font-weight:700;padding:0;}
+#chart-btns button:hover{border-color:#8b949e;color:#e6edf3;}
+#btn-auto-scale.manual{border-color:#f0883e;color:#f0883e;}
+.sd-lbl{font-size:8px;color:#484f58;text-align:center;line-height:1.2;margin-top:1px;}
+.file-drop{border:2px dashed #30363d;border-radius:8px;padding:20px;text-align:center;color:#484f58;font-size:12px;cursor:pointer;transition:border-color .15s;}
+.file-drop:hover,.file-drop.drag{border-color:#1f6feb;color:#79c0ff;}
+</style>
+</head>
+<body>
+<!-- Modal -->
+<div id="modal">
+  <div id="modal-box">
+    <div id="modal-title"><span id="modal-title-text"></span><button id="modal-close">✕</button></div>
+    <div id="modal-body"></div>
+    <div id="modal-footer"></div>
+  </div>
+</div>
+<div id="app">
+<div id="loading"><div class="sp"></div><p id="load-msg">Khởi động...</p></div>
+<div id="topbar">
+  <div id="topbar-left">
+    <select id="sym-sel"><option value="">— Chọn symbol —</option></select>
+    <span id="cur-price">--</span>
+    <span id="cur-change"></span>
+  </div>
+  <div id="topbar-right">
+    <select id="tf-sel">
+      <option value="1">1m</option><option value="3">3m</option><option value="5" selected>5m</option>
+      <option value="15">15m</option><option value="30">30m</option><option value="60">1H</option>
+      <option value="120">2H</option><option value="240">4H</option><option value="1440">1D</option>
+    </select>
+    <div id="acct-badge" title="Nhấn để chọn tài khoản">Chưa chọn tài khoản</div>
+  </div>
+</div>
+<div id="nav-bar">
+  <div class="nav-tab active" data-sc="chart">📊 Chart</div>
+  <div class="nav-tab" data-sc="symbols">📁 Symbols</div>
+  <div class="nav-tab" data-sc="accounts">👥 Accounts</div>
+</div>
+
+<!-- CHART SCREEN -->
+<div id="screen-chart" class="screen active">
+  <div id="ohlc-bar">Chưa có dữ liệu — vào tab Symbols để import CSV</div>
+  <div id="chart-wrap">
+    <canvas id="main-canvas"></canvas>
+    <!-- Stats dashboard — always visible when account active -->
+    <div id="stats-dash">
+      <div class="sd-row">
+        <div class="sd-item"><div id="sd-trades" class="sd-val neu">0</div><div class="sd-lbl">Trades</div></div>
+        <div class="sd-item"><div id="sd-pnl" class="sd-val neu">0.00</div><div class="sd-lbl">PnL</div></div>
+        <div class="sd-item"><div id="sd-wr" class="sd-val neu">--%</div><div class="sd-lbl">WR</div></div>
+        <div class="sd-item"><div id="sd-rr" class="sd-val neu">--</div><div class="sd-lbl">Avg RR</div></div>
+        <div class="sd-item"><div id="sd-pf" class="sd-val neu">--</div><div class="sd-lbl">PF</div></div>
+      </div>
+    </div>
+    <div id="pos-panel">
+      <div id="pp-badge" class="pp-badge long">LONG 1 lot</div>
+      <div class="pp-row"><span>Entry</span><span id="pp-entry" class="pp-val">--</span></div>
+      <div class="pp-row"><span>Hiện tại</span><span id="pp-cur" class="pp-val">--</span></div>
+      <div class="pp-row"><span>SL / TP</span><span id="pp-sltp" class="pp-val">--</span></div>
+      <div id="pp-pnl" class="pp-pnl zero">PnL: --</div>
+    </div>
+    <!-- Reset-view button — bottom right, like TradingView -->
+    <div id="chart-btns">
+      <button id="btn-reset-view" title="Reset vị trí chart về hiện tại">⤵</button>
+      <button id="btn-auto-scale" title="Bật/tắt auto-scale giá (dbl-click trục Y để reset)">A</button>
+    </div>
+  </div>
+  <!-- Replay controls -->
+  <div id="replay-bar">
+    <button class="rb-btn" id="rb-restart" title="Quay về đầu">⏮</button>
+    <button class="rb-btn" id="rb-back" title="Lùi 1 nến">◀</button>
+    <button class="rb-btn" id="rb-play" title="Play / Pause">▶</button>
+    <button class="rb-btn" id="rb-fwd" title="Tiến 1 nến">▶|</button>
+    <div id="replay-prog-wrap" title="Click để nhảy đến vị trí">
+      <div id="replay-prog-fill" style="width:0%"></div>
+    </div>
+    <select id="replay-speed" title="Tốc độ replay">
+      <option value="500">0.5x</option>
+      <option value="300" selected>1x</option>
+      <option value="150">2x</option>
+      <option value="60">5x</option>
+      <option value="16">Max</option>
+    </select>
+    <button class="rb-btn" id="rb-random" title="Nhảy đến vị trí ngẫu nhiên">🎲</button>
+    <button class="rb-btn" id="rb-date" title="Chọn ngày">📅</button>
+    <span id="replay-date-lbl">--</span>
+    <button class="rb-btn" id="rb-exit" title="Thoát replay" style="border-color:#f85149;color:#f85149;">✕</button>
+  </div>
+  <div id="toolbar">
+    <div id="start-area">
+      <button id="btn-start">▶ Start Paper Trading</button>
+    </div>
+    <div id="trade-area">
+      <div id="btn-row1">
+        <div id="qty-wrap"><label>Qty</label><input id="qty" type="number" value="1" min="1"/></div>
+        <button id="btn-buy-mkt" class="btn">▲ BUY MKT</button>
+        <button id="btn-sell-mkt" class="btn">▼ SELL MKT</button>
+        <button id="btn-buy-lmt" class="btn">▲ LMT</button>
+        <button id="btn-sell-lmt" class="btn">▼ LMT</button>
+        <button id="btn-cancel-lmt" class="btn">✕ Cancel LMT</button>
+        <button id="btn-close-pos" class="btn">✕ CLOSE</button>
+      </div>
+      <div id="sl-tp-row">
+        <label>SL</label><input id="inp-sl" class="price-inp" type="number" placeholder="0" step="0.1"/>
+        <label>TP</label><input id="inp-tp" class="price-inp" type="number" placeholder="0" step="0.1"/>
+      </div>
+      <div id="conf-area">
+        <span id="lm-label"></span>
+        <button id="btn-conf" class="btn" style="flex:1.2;">✓ Confirm</button>
+        <button id="btn-canc" class="btn" style="flex:.7;">Hủy</button>
+      </div>
+      <div id="status"></div>
+    </div>
+  </div>
+</div>
+
+<!-- SYMBOLS SCREEN -->
+<div id="screen-symbols" class="screen">
+  <div class="s-page">
+    <div class="s-header">
+      <h2>📁 Symbols</h2>
+      <button class="s-add-btn" onclick="openAddSymbol()">+ Thêm Symbol</button>
+    </div>
+    <div id="sym-list"></div>
+  </div>
+</div>
+
+<!-- ACCOUNTS SCREEN -->
+<div id="screen-accounts" class="screen">
+  <div class="s-page">
+    <div class="s-header">
+      <h2>👥 Strategy Accounts</h2>
+      <button class="s-add-btn" onclick="openAddAccount()">+ Tạo Account</button>
+    </div>
+    <div id="acc-list"></div>
+  </div>
+</div>
+</div><!-- #app -->
+
+<script>
+'use strict';
+// ════════════════════════════════════════════════════════════════
+// STORAGE HELPERS
+// ════════════════════════════════════════════════════════════════
+const LS={
+  get(k){try{return JSON.parse(localStorage.getItem(k));}catch{return null;}},
+  // returns true on success, false on failure (quota etc.). silent=true → no alert
+  set(k,v,silent){try{localStorage.setItem(k,JSON.stringify(v));return true;}
+    catch(e){if(!silent)alert('LocalStorage đầy — xóa bớt data cũ!');return false;}}
+};
+function loadSymbols(){return LS.get('bt_symbols')||[];}
+
+// Symbol price history is stored in IndexedDB (much larger quota than LocalStorage).
+// LocalStorage remains in use for small settings and accounts.
+const SYMBOL_DB_NAME='paperTradingData';
+const SYMBOL_DB_VERSION=1;
+let _symbolDbPromise=null;
+let _symbolsSaveQueue=Promise.resolve();
+
+function openSymbolDB(){
+  if(!('indexedDB' in window))return Promise.reject(new Error('Trình duyệt không hỗ trợ IndexedDB'));
+  if(!_symbolDbPromise){
+    _symbolDbPromise=new Promise((resolve,reject)=>{
+      const req=indexedDB.open(SYMBOL_DB_NAME,SYMBOL_DB_VERSION);
+      req.onupgradeneeded=()=>{
+        const db=req.result;
+        if(!db.objectStoreNames.contains('app'))db.createObjectStore('app',{keyPath:'key'});
+      };
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error||new Error('Không mở được IndexedDB'));
+      req.onblocked=()=>reject(new Error('IndexedDB đang bị chặn bởi tab khác'));
+    });
+  }
+  return _symbolDbPromise;
+}
+
+async function readSymbolsFromDB(){
+  const db=await openSymbolDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('app','readonly');
+    const req=tx.objectStore('app').get('symbols');
+    req.onsuccess=()=>resolve(Array.isArray(req.result?.value)?req.result.value:null);
+    req.onerror=()=>reject(req.error||new Error('Không đọc được dữ liệu'));
+    tx.onabort=()=>reject(tx.error||new Error('Không đọc được dữ liệu'));
+  });
+}
+
+async function writeSymbolsToDB(list){
+  const db=await openSymbolDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('app','readwrite');
+    tx.objectStore('app').put({key:'symbols',value:list});
+    tx.oncomplete=()=>resolve(true);
+    tx.onerror=()=>reject(tx.error||new Error('Không ghi được dữ liệu'));
+    tx.onabort=()=>reject(tx.error||new Error('Giao dịch lưu dữ liệu bị huỷ'));
+  });
+}
+
+async function loadSymbolsPersistent(){
+  const stored=await readSymbolsFromDB();
+  if(stored!==null)return stored;
+  // One-time migration: move existing LocalStorage symbols into IndexedDB.
+  const legacy=loadSymbols();
+  if(legacy.length){
+    await writeSymbolsToDB(legacy);
+    try{localStorage.removeItem('bt_symbols');}catch{}
+  }
+  return legacy;
+}
+
+function saveSymbols(s,silent){
+  // Serialize writes so rapid edits/imports cannot overwrite one another out of order.
+  const snapshot=s;
+  _symbolsSaveQueue=_symbolsSaveQueue.catch(()=>{}).then(()=>writeSymbolsToDB(snapshot));
+  return _symbolsSaveQueue.catch(err=>{
+    if(!silent){alert('Không lưu được dữ liệu IndexedDB: '+(err?.message||err));return false;}
+    throw err;
+  });
+}
+
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function loadAccounts(){return LS.get('bt_accounts')||[];}
+function saveAccounts(a){return LS.set('bt_accounts',a);}
+
+// ════════════════════════════════════════════════════════════════
+// GLOBAL STATE
+// ════════════════════════════════════════════════════════════════
+let symbols=loadSymbols();
+let accounts=loadAccounts();
+let activeSymId=LS.get('bt_sym_id')||null;
+let activeAccId=LS.get('bt_acc_id')||null;
+
+// Chart state
+let baseTicks=[],dailyTicks=[],candles=[],currentPrice=0;
+let tfMin=5;
+let anchorIndex=0,visibleCount=60;
+const MIN_VIS=8,MAX_VIS=300,MAX_ANC=-30;
+let bounds={min:0,max:0},volMax=1;
+let cachedB={min:0,max:0},yMan=false,yMin=0,yMax=0;
+let isPan=false,panSX=0,panSA=0,panSV=0;
+let mX=-1,mY=-1,isOn=false,lastPD=null,lastPV=0;
+let drag=null,dragSY=0,dragSP=0;
+let isYD=false,yDSY=0,yDMin=0,yDMax=0;
+let isXD=false,xDSX=0,xDSV=0;
+
+// Replay state
+let replayMode=false;
+let replayIndex=0;       // index in candles[] — always = candles.length-1 in replay
+let replayBaseIdx=0;     // SOURCE OF TRUTH: index in baseTicks[] (1m bars revealed so far)
+let replayPlaying=false;
+let replayTimer=null;
+const REPLAY_MIN_BARS=300; // minimum 1m bars of context before replay starts (~5h)
+
+// Paper trading state
+let limitMode=null;         // 'buy'|'sell'|'mktSLTP'|'editSLTP'|'cancelLmt'
+let dSL=0,dTP=0,dEN=0;
+let pendingLimitOrder=null; // {side,entry,sl,tp,qty} — waiting to be triggered
+let position=null;          // {side,entry,sl,tp,qty,filled,openTime,filledTimestamp}
+let _closeLock=false;
+
+// ════════════════════════════════════════════════════════════════
+// UTILS
+// ════════════════════════════════════════════════════════════════
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+function setStatus(msg,col){document.getElementById('status').innerHTML=`<span style="color:${col||'#8b949e'}">${msg}</span>`;}
+function showLoad(msg){document.getElementById('loading').classList.remove('hide');document.getElementById('load-msg').textContent=msg||'';}
+function hideLoad(){document.getElementById('loading').classList.add('hide');}
+function fmt2(n){return n.toString().padStart(2,'0');}
+function fmtPrice(p){return p?p.toFixed(2):'';}
+function fmtDate(ms){const d=new Date(ms);return `${fmt2(d.getDate())}/${fmt2(d.getMonth()+1)}/${d.getFullYear()}`;}
+function fmtDateTime(ms){const d=new Date(ms);return `${fmt2(d.getDate())}/${fmt2(d.getMonth()+1)} ${fmt2(d.getHours())}:${fmt2(d.getMinutes())}`;}
+function fmtDateInput(ms){const d=new Date(ms);return `${d.getFullYear()}-${fmt2(d.getMonth()+1)}-${fmt2(d.getDate())}`;} // local YYYY-MM-DD
+
+// ── Pip size = smallest price increment, detected from the data's decimals ──
+// e.g. prices like 1942.5 → 1 decimal → pip 0.1 ; 1942.55 → 0.01
+let _pipCache={key:'',size:0.01,dec:2};
+function _pipInfo(){
+  const key=activeSymId+':'+baseTicks.length;
+  if(_pipCache.key===key)return _pipCache;
+  let maxDec=0;
+  for(let i=0;i<baseTicks.length;i++){
+    const b=baseTicks[i];
+    for(const x of [b.o,b.h,b.l,b.c]){
+      const s=String(x),p=s.indexOf('.');
+      if(p>=0&&s.indexOf('e')<0){const d=s.length-p-1;if(d>maxDec)maxDec=d;}
+    }
+    if(maxDec>=6)break;
+  }
+  maxDec=Math.min(maxDec,6);
+  _pipCache={key,size:Math.pow(10,-maxDec),dec:maxDec};
+  return _pipCache;
+}
+function getPipSize(){return _pipInfo().size;}
+// snap a price onto the pip grid (removes float noise) — prices only exist on whole pips
+function snapPx(p){const{size,dec}=_pipInfo();return +(Math.round(p/size)*size).toFixed(dec);}
+
+// ════════════════════════════════════════════════════════════════
+// CSV PARSER  (supports header & no-header, multiple date formats)
+// ════════════════════════════════════════════════════════════════
+function parseCSV(text){
+  text=String(text||'').replace(/^\uFEFF/,''); // strip UTF-8 BOM (breaks layout detection otherwise)
+  const lines=text.trim().split(/\r?\n/);
+  if(!lines.length)return[];
+
+  // Detect separator (tab or comma)
+  const sep=lines[0].includes('\t')?'\t':',';
+
+  // --- Detect whether first line is a header row ---
+  const HEADER_KEYWORDS=['time','date','open','high','low','close','volume','vol',
+    'datetime','timestamp','tickvol','<date>','<open>','<close>'];
+  const firstFields=lines[0].split(sep).map(s=>s.trim().toLowerCase().replace(/[<>]/g,''));
+  const hasHeader=firstFields.some(f=>HEADER_KEYWORDS.includes(f));
+
+  const fi=(...names)=>{
+    if(!hasHeader)return -1;
+    for(const n of names){const i=firstFields.indexOf(n.replace(/[<>]/g,''));if(i>=0)return i;}
+    return -1;
+  };
+
+  // Column indices from header (if present) — date BEFORE time to avoid misassignment
+  let tIdx=fi('date','<date>','datetime','timestamp','time');
+  let t2Idx=fi('time','<time>');
+  if(t2Idx===tIdx)t2Idx=-1; // don't use same col twice
+  let oIdx=fi('open','<open>');
+  let hIdx=fi('high','<high>');
+  let lIdx=fi('low','<low>');
+  let cIdx=fi('close','<close>');
+  let vIdx=fi('volume','<tickvol>','<vol>','tickvol','vol');
+
+  // --- Auto-detect column layout from first data line if no header ---
+  if(!hasHeader){
+    const sample=lines[0].split(sep).map(s=>s.trim());
+    const isDateStr =s=>/^\d{4}[.\-\/]\d{1,2}[.\-\/]\d{1,2}$/.test(s);
+    const isTimeStr =s=>/^\d{1,2}:\d{2}(:\d{2})?$/.test(s);
+    const isEpoch   =s=>/^\d{10,13}$/.test(s);
+
+    if(isEpoch(sample[0])){
+      // Unix timestamp, OHLCV at 1-5
+      tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;
+    }else if(isDateStr(sample[0])&&sample.length>1&&isTimeStr(sample[1])){
+      // YYYY.MM.DD , HH:MM:SS , O, H, L, C, V  (MT4/MT5 without header)
+      tIdx=0;t2Idx=1;oIdx=2;hIdx=3;lIdx=4;cIdx=5;vIdx=6;
+    }else if(isDateStr(sample[0])){
+      // YYYY-MM-DD , O, H, L, C, V
+      tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;
+    }else{
+      // Fallback positional
+      tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;
+    }
+  }
+
+  // --- Date parser ---
+  function parseDate(ds,ts){
+    ds=(ds||'').trim();ts=(ts||'').trim();
+    if(!ds)return NaN;
+    // Unix epoch (seconds)
+    if(/^\d{10}$/.test(ds))return parseInt(ds)*1000;
+    // Unix epoch (ms)
+    if(/^\d{13}$/.test(ds))return parseInt(ds);
+    // YYYY.MM.DD or YYYY-MM-DD or YYYY/MM/DD  (+optional time)
+    let m=ds.match(/^(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})$/);
+    if(m){
+      const iso=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')} ${ts||'00:00:00'}`;
+      const d=new Date(iso);if(!isNaN(d.getTime()))return d.getTime();
+    }
+    // DD/MM/YYYY or DD.MM.YYYY
+    m=ds.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/);
+    if(m){
+      const iso=`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')} ${ts||'00:00:00'}`;
+      const d=new Date(iso);if(!isNaN(d.getTime()))return d.getTime();
+    }
+    // Already full ISO string (e.g. "2024-01-15 09:00:00")
+    const d=new Date(ds+(ts?' '+ts:''));if(!isNaN(d.getTime()))return d.getTime();
+    return NaN;
+  }
+
+  const ticks=[];
+  const seen=new Set();
+  const startLine=hasHeader?1:0;
+
+  for(let i=startLine;i<lines.length;i++){
+    const f=lines[i].split(sep).map(s=>s.trim());
+    if(f.length<4)continue;
+    const dateStr=f[tIdx>=0?tIdx:0];
+    const timeStr=t2Idx>=0?f[t2Idx]:'';
+    const t=parseDate(dateStr,timeStr);
+    if(!t||isNaN(t)||seen.has(t))continue;
+    const o=parseFloat(f[oIdx>=0?oIdx:1]);
+    const h=parseFloat(f[hIdx>=0?hIdx:2]);
+    const l=parseFloat(f[lIdx>=0?lIdx:3]);
+    const c=parseFloat(f[cIdx>=0?cIdx:4]);
+    const v=parseFloat(f[vIdx>=0&&vIdx<f.length?vIdx:5])||0;
+    if(isNaN(o)||isNaN(h)||isNaN(l)||isNaN(c)||h<l||o<=0)continue;
+    seen.add(t);
+    ticks.push([t,o,h,l,c,v]);
+  }
+  return ticks.sort((a,b)=>a[0]-b[0]);
+}
+
+// ════════════════════════════════════════════════════════════════
+// SYMBOL MANAGER
+// ════════════════════════════════════════════════════════════════
+function openAddSymbol(){
+  showModal('Thêm Symbol',`
+    <div class="m-row"><label>Tên Symbol (e.g. XAUUSD)</label><input class="m-inp" id="ms-name" placeholder="XAUUSD" autocomplete="off" autocapitalize="characters"/></div>
+    <div class="m-row"><label>Mô tả (tuỳ chọn)</label><input class="m-inp" id="ms-desc" placeholder="Gold vs USD"/></div>
+    <div class="m-row">
+      <label>Giá trị 1 pip (tiền lãi khi giá đi đúng 1 đơn vị thập phân nhỏ nhất)</label>
+      <input class="m-inp" id="ms-pv" type="number" value="1" step="0.01" placeholder="1"/>
+      <div class="m-hint">1 pip = đơn vị thập phân nhỏ nhất của giá, app tự nhận từ data CSV.<br>VD: VN30F (giá 1942.5 → 1 pip = 0.1 điểm). 1 điểm = 100,000đ nên 1 pip = 10,000đ → điền <b>10000</b>.<br>VD: XAUUSD (giá 1942.55 → 1 pip = 0.01). Nếu 1 lot lãi $1 mỗi pip → điền <b>1</b>.</div>
+    </div>
+  `,[
+    {label:'Tạo Symbol',cls:'m-btn-p',fn:()=>{
+      const name=document.getElementById('ms-name').value.trim().toUpperCase();
+      if(!name){alert('Vui lòng nhập tên symbol');return;}
+      const sym={id:uid(),name,desc:document.getElementById('ms-desc').value.trim(),
+        pipValue:parseFloat(document.getElementById('ms-pv').value)||1,
+        pointValue:parseFloat(document.getElementById('ms-pv').value)||1, // keep compat
+        ticks:[]};
+      symbols.push(sym);saveSymbols(symbols);closeModal();renderSymList();rebuildSymSel();
+    }},
+    {label:'Huỷ',cls:'m-btn-g',fn:closeModal}
+  ]);
+  setTimeout(()=>document.getElementById('ms-name')?.focus(),100);
+}
+
+function openEditSymbol(id){
+  const sym=symbols.find(s=>s.id===id);if(!sym)return;
+  showModal('Sửa Symbol',`
+    <div class="m-row"><label>Tên Symbol</label><input class="m-inp" id="ms-name" value="${esc(sym.name)}" autocomplete="off"/></div>
+    <div class="m-row"><label>Mô tả</label><input class="m-inp" id="ms-desc" value="${esc(sym.desc)}"/></div>
+    <div class="m-row">
+      <label>Giá trị 1 pip (tiền lãi khi giá đi đúng 1 đơn vị thập phân nhỏ nhất)</label>
+      <input class="m-inp" id="ms-pv" type="number" value="${sym.pipValue||sym.pointValue||1}" step="0.01"/>
+      <div class="m-hint">1 pip = đơn vị thập phân nhỏ nhất của giá, app tự nhận từ data CSV.<br>VD: VN30F (1 pip = 0.1 điểm). 1 điểm = 100,000đ nên 1 pip = 10,000đ → điền <b>10000</b>.<br>VD: XAUUSD (1 pip = 0.01). Nếu 1 lot lãi $1 mỗi pip → điền <b>1</b>.</div>
+    </div>
+    <div class="m-row"><label>Data đã import</label><input class="m-inp" value="${sym.ticks.length} bars" disabled/></div>
+  `,[
+    {label:'Lưu',cls:'m-btn-p',fn:()=>{
+      sym.name=document.getElementById('ms-name').value.trim().toUpperCase()||sym.name;
+      sym.desc=document.getElementById('ms-desc').value.trim();
+      sym.pipValue=parseFloat(document.getElementById('ms-pv').value)||1;
+      sym.pointValue=sym.pipValue; // keep compat
+      saveSymbols(symbols);closeModal();renderSymList();rebuildSymSel();
+    }},
+    {label:'Huỷ',cls:'m-btn-g',fn:closeModal}
+  ]);
+}
+
+function openImportCSV(id){
+  const sym=symbols.find(s=>s.id===id);if(!sym)return;
+  showModal(`Import CSV — ${sym.name}`,`
+    <div class="m-hint" style="margin-bottom:10px;color:#79c0ff;">
+      Hỗ trợ: MT4/MT5 không có header (<code>YYYY.MM.DD,HH:MM:SS,O,H,L,C,V</code>),
+      TradingView, CSV có header. Tự động nhận dạng định dạng.
+    </div>
+    <div class="file-drop" id="csv-drop" onclick="document.getElementById('csv-file').click()">
+      📂 Nhấn để chọn file CSV / TXT<br>
+      <span style="font-size:10px;color:#484f58">hoặc kéo thả file vào đây</span>
+    </div>
+    <input type="file" id="csv-file" accept=".csv,.txt" style="display:none">
+    <div id="csv-status" style="margin-top:8px;font-size:11px;color:#8b949e;min-height:20px;line-height:1.6;"></div>
+    <div class="m-row" style="margin-top:8px;">
+      <label>Giới hạn số bars (IndexedDB hỗ trợ dữ liệu lớn)</label>
+      <select class="m-inp" id="csv-maxbars" style="font-size:14px;">
+        <option value="0" selected>Toàn bộ (không giới hạn)</option>
+        <option value="100000">100,000 bars mới nhất (~370 ngày 1m)</option>
+        <option value="50000">50,000 bars mới nhất (~185 ngày 1m)</option>
+        <option value="20000">20,000 bars mới nhất (~74 ngày 1m)</option>
+        <option value="10000">10,000 bars mới nhất</option>
+      </select>
+    </div>
+    <div class="m-row">
+      <label>Chế độ import</label>
+      <select class="m-inp" id="csv-mode" style="font-size:14px;">
+        <option value="replace">Thay thế toàn bộ data cũ</option>
+        <option value="append">Nối thêm vào data cũ (merge theo timestamp)</option>
+      </select>
+    </div>
+  `,[
+    {label:'Đóng',cls:'m-btn-g',fn:closeModal}
+  ]);
+
+  setTimeout(()=>{
+    const fileEl=document.getElementById('csv-file');
+    const dropEl=document.getElementById('csv-drop');
+    const statusEl=document.getElementById('csv-status');
+
+    function processFile(file){
+      statusEl.style.color='#8b949e';
+      statusEl.textContent=`Đang đọc file (${(file.size/1024/1024).toFixed(1)} MB)...`;
+      const reader=new FileReader();
+      reader.onload=e=>{
+        statusEl.textContent='Đang parse CSV...';
+        // Use setTimeout to let UI update
+        setTimeout(()=>{
+          try{
+            let ticks=parseCSV(e.target.result);
+            if(!ticks.length){
+              statusEl.style.color='#f85149';
+              statusEl.textContent='⚠ Không parse được. Kiểm tra định dạng file.\n'
+                +'Dòng đầu file: '+e.target.result.split('\n')[0];
+              return;
+            }
+
+            // Apply max-bars limit (keep newest)
+            const maxBars=parseInt(document.getElementById('csv-maxbars').value)||0;
+            const origCount=ticks.length;
+            if(maxBars>0&&ticks.length>maxBars){
+              ticks=ticks.slice(ticks.length-maxBars);
+            }
+
+            const mode=document.getElementById('csv-mode').value;
+            let finalTicks=ticks;
+            if(mode==='append'&&sym.ticks.length){
+              const existMap=new Map(sym.ticks.map(t=>[t[0],t]));
+              ticks.forEach(t=>{if(!existMap.has(t[0]))existMap.set(t[0],t);});
+              finalTicks=Array.from(existMap.values()).sort((a,b)=>a[0]-b[0]);
+            }
+
+            // Save full history in IndexedDB instead of LocalStorage.
+            const estMB=(finalTicks.length*64/1024/1024).toFixed(1); // rough estimate; avoid building another huge JSON string
+            statusEl.style.color='#f0883e';
+            statusEl.textContent=`Đang lưu ${finalTicks.length.toLocaleString()} bars (~${estMB} MB) vào IndexedDB...`;
+
+            setTimeout(async()=>{
+              const oldTicks=sym.ticks;
+              sym.ticks=finalTicks;
+              try{
+                await saveSymbols(symbols,true);
+                const dateRange=`${fmtDate(finalTicks[0][0])} → ${fmtDate(finalTicks[finalTicks.length-1][0])}`;
+                const trimNote=maxBars>0&&origCount>maxBars?` (đã trim từ ${origCount.toLocaleString()})`:'';
+                statusEl.style.color='#3fb950';
+                statusEl.textContent=`✓ Import OK: ${finalTicks.length.toLocaleString()} bars${trimNote}\n${dateRange}\nĐã lưu bền vững trong IndexedDB.`;
+                renderSymList();rebuildSymSel();
+                if(activeSymId===sym.id)loadActiveSymbol();
+              }catch(err){
+                sym.ticks=oldTicks;
+                statusEl.style.color='#f85149';
+                statusEl.textContent='⚠ Không lưu được vào IndexedDB: '+(err?.message||err)+'\nDữ liệu cũ vẫn được giữ nguyên.';
+              }
+            },50);
+          }catch(err){
+            statusEl.style.color='#f85149';
+            statusEl.textContent='⚠ Lỗi parse: '+err.message;
+          }
+        },50);
+      };
+      reader.onerror=()=>{statusEl.style.color='#f85149';statusEl.textContent='⚠ Lỗi đọc file.';};
+      reader.readAsText(file,'UTF-8');
+    }
+
+    fileEl.addEventListener('change',e=>{if(e.target.files[0])processFile(e.target.files[0]);});
+    dropEl.addEventListener('dragover',e=>{e.preventDefault();dropEl.classList.add('drag');});
+    dropEl.addEventListener('dragleave',()=>dropEl.classList.remove('drag'));
+    dropEl.addEventListener('drop',e=>{e.preventDefault();dropEl.classList.remove('drag');if(e.dataTransfer.files[0])processFile(e.dataTransfer.files[0]);});
+  },100);
+}
+
+function deleteSymbol(id){
+  if(!confirm('Xóa symbol này? Data CSV sẽ bị xóa khỏi IndexedDB.'))return;
+  if(replayMode&&activeSymId===id)exitReplay();
+  symbols=symbols.filter(s=>s.id!==id);saveSymbols(symbols);
+  if(activeSymId===id){
+    activeSymId=symbols[0]?.id||null;LS.set('bt_sym_id',activeSymId);
+    renderSymList();rebuildSymSel();loadActiveSymbol(); // loads next symbol (or clears chart if none)
+    return;
+  }
+  renderSymList();rebuildSymSel();
+}
+
+function renderSymList(){
+  const el=document.getElementById('sym-list');
+  if(!symbols.length){el.innerHTML='<div class="empty-state">Chưa có symbol nào.<br>Nhấn "+ Thêm Symbol" để bắt đầu.</div>';return;}
+  el.innerHTML=symbols.map(sym=>{
+    const bars=sym.ticks.length;
+    const range=bars?`${fmtDate(sym.ticks[0][0])} → ${fmtDate(sym.ticks[bars-1][0])}`:'Chưa có data';
+    const isAct=activeSymId===sym.id;
+    return`<div class="item-card${isAct?' active-item':''}">
+      <div class="item-name">${esc(sym.name)}${isAct?' <span style="font-size:9px;color:#1f6feb;border:1px solid #1f6feb;border-radius:3px;padding:1px 4px;margin-left:4px;">ACTIVE</span>':''}
+      </div>
+      <div class="item-sub">${esc(sym.desc)||'—'}&nbsp;·&nbsp;${bars?bars.toLocaleString()+' bars':'Chưa import'}&nbsp;·&nbsp;${range}</div>
+      <div class="item-actions">
+        <button class="ia ia-blue" onclick="selectSymbol('${sym.id}')">✓ Dùng symbol này</button>
+        <button class="ia ia-green" onclick="openImportCSV('${sym.id}')">📂 Import CSV</button>
+        <button class="ia ia-gray" onclick="openEditSymbol('${sym.id}')">✎ Sửa</button>
+        <button class="ia ia-red" onclick="deleteSymbol('${sym.id}')">✕ Xóa</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function selectSymbol(id){
+  activeSymId=id;LS.set('bt_sym_id',id);
+  renderSymList();rebuildSymSel();loadActiveSymbol();
+}
+
+function rebuildSymSel(){
+  const sel=document.getElementById('sym-sel');
+  sel.innerHTML='<option value="">— Chọn symbol —</option>'+
+    symbols.map(s=>`<option value="${s.id}"${s.id===activeSymId?' selected':''}>${esc(s.name)}</option>`).join('');
+}
+
+function loadActiveSymbol(){
+  if(replayMode)exitReplay(); // baseTicks is about to change → replayBaseIdx would be stale
+  const sym=symbols.find(s=>s.id===activeSymId);
+  if(!sym||!sym.ticks.length){
+    baseTicks=[];dailyTicks=[];candles=[];currentPrice=0;
+    document.getElementById('ohlc-bar').textContent=sym?'Symbol chưa có data — import CSV':'Chưa chọn symbol';
+    draw();return;
+  }
+  // Convert ticks array format to object format
+  baseTicks=sym.ticks.map(([t,o,h,l,c,v])=>({t,o,h,l,c,v}));
+  currentPrice=baseTicks[baseTicks.length-1]?.c||0;
+  rebuildFromBase();
+  anchorIndex=0;
+  updPriceUI(currentPrice);
+  setStatus(`✓ ${esc(sym.name)}: ${baseTicks.length.toLocaleString()} bars (${fmtDate(baseTicks[0].t)} → ${fmtDate(baseTicks[baseTicks.length-1].t)})`,'#3fb950');
+  draw();
+}
+
+// ════════════════════════════════════════════════════════════════
+// ACCOUNT MANAGER
+// ════════════════════════════════════════════════════════════════
+function openAddAccount(){
+  showModal('Tạo Strategy Account',`
+    <div class="m-row"><label>Tên tài khoản</label><input class="m-inp" id="ma-name" placeholder="Main Account" autocomplete="off"/></div>
+    <div class="m-row"><label>Số dư ban đầu</label><input class="m-inp" id="ma-bal" type="number" value="10000" min="0" step="100"/></div>
+    <div class="m-row">
+      <label>Chế độ tính PnL</label>
+      <select class="m-inp" id="ma-mode" style="font-size:14px;" onchange="onPnlModeChange(this)">
+        <option value="exact">Exactly Accurate — tính chính xác theo pip value × số pip</option>
+        <option value="equal_risk">All Trades Equal Risk — mỗi lệnh risk đúng 1R</option>
+      </select>
+    </div>
+    <div class="m-row" id="ma-risk-row" style="display:none;">
+      <label>Giá trị 1R (số tiền thua tối đa mỗi lệnh khi hit SL)</label>
+      <input class="m-inp" id="ma-risk" type="number" value="100" min="0" step="10"/>
+      <div class="m-hint">Win = lãi n×R, trong đó n = khoảng cách TP/SL. Loss = lỗ 1R.</div>
+    </div>
+  `,[
+    {label:'Tạo',cls:'m-btn-p',fn:()=>{
+      const name=document.getElementById('ma-name').value.trim();
+      const bal=parseFloat(document.getElementById('ma-bal').value)||0;
+      if(!name){alert('Vui lòng nhập tên');return;}
+      const mode=document.getElementById('ma-mode').value;
+      const risk=parseFloat(document.getElementById('ma-risk').value)||100;
+      const acc={id:uid(),name,initialBalance:bal,balance:bal,
+        pnlMode:mode,riskPerTrade:risk,trades:[]};
+      accounts.push(acc);saveAccounts(accounts);closeModal();renderAccList();
+    }},
+    {label:'Huỷ',cls:'m-btn-g',fn:closeModal}
+  ]);
+  setTimeout(()=>document.getElementById('ma-name')?.focus(),100);
+}
+
+function onPnlModeChange(sel){
+  const row=document.getElementById('ma-risk-row');
+  if(row)row.style.display=sel.value==='equal_risk'?'':'none';
+}
+
+function openEditAccount(id){
+  const acc=accounts.find(a=>a.id===id);if(!acc)return;
+  const mode=acc.pnlMode||'exact';
+  const risk=acc.riskPerTrade||100;
+  showModal('Sửa Account',`
+    <div class="m-row"><label>Tên tài khoản</label><input class="m-inp" id="ma-name" value="${esc(acc.name)}" autocomplete="off"/></div>
+    <div class="m-row"><label>Số dư ban đầu</label><input class="m-inp" id="ma-ibal" type="number" value="${acc.initialBalance}" step="100"/></div>
+    <div class="m-row"><label>Số dư hiện tại</label><input class="m-inp" id="ma-bal" type="number" value="${acc.balance.toFixed(2)}" step="100"/></div>
+    <div class="m-row">
+      <label>Chế độ tính PnL</label>
+      <select class="m-inp" id="ma-mode" style="font-size:14px;" onchange="onPnlModeChange(this)">
+        <option value="exact"${mode==='exact'?' selected':''}>Exactly Accurate — tính chính xác theo pip value × số pip</option>
+        <option value="equal_risk"${mode==='equal_risk'?' selected':''}>All Trades Equal Risk — mỗi lệnh risk đúng 1R</option>
+      </select>
+    </div>
+    <div class="m-row" id="ma-risk-row" style="display:${mode==='equal_risk'?'':'none'};">
+      <label>Giá trị 1R (số tiền thua mỗi lệnh khi hit SL)</label>
+      <input class="m-inp" id="ma-risk" type="number" value="${risk}" min="0" step="10"/>
+      <div class="m-hint">Win = lãi n×R, trong đó n = khoảng cách TP/SL. Loss = lỗ 1R.</div>
+    </div>
+    <div class="m-hint" style="margin-top:4px;">⚠ Sửa số dư trực tiếp không ảnh hưởng lịch sử lệnh cũ.</div>
+  `,[
+    {label:'Lưu',cls:'m-btn-p',fn:()=>{
+      acc.name=document.getElementById('ma-name').value.trim()||acc.name;
+      acc.initialBalance=parseFloat(document.getElementById('ma-ibal').value)||acc.initialBalance;
+      acc.balance=parseFloat(document.getElementById('ma-bal').value)||acc.balance;
+      acc.pnlMode=document.getElementById('ma-mode').value;
+      acc.riskPerTrade=parseFloat(document.getElementById('ma-risk').value)||100;
+      saveAccounts(accounts);closeModal();renderAccList();updateAccBadge();updateStatsDash();
+    }},
+    {label:'Huỷ',cls:'m-btn-g',fn:closeModal}
+  ]);
+}
+
+function deleteAccount(id){
+  if(replayMode&&id===activeAccId){alert('Đang replay bằng account này — hãy thoát replay (✕) trước khi xóa.');return;}
+  if(!confirm('Xóa account này? Toàn bộ lịch sử lệnh sẽ bị mất.'))return;
+  accounts=accounts.filter(a=>a.id!==id);saveAccounts(accounts);
+  if(activeAccId===id){activeAccId=null;LS.set('bt_acc_id',null);}
+  renderAccList();updateAccBadge();updateStatsDash();
+}
+
+function selectAccount(id){
+  if(replayMode&&id!==activeAccId){alert('Đang replay — hãy thoát replay (✕) trước khi đổi account.');return;}
+  activeAccId=id;LS.set('bt_acc_id',id);
+  renderAccList();updateAccBadge();updateStatsDash();
+}
+
+function resetAccountTrades(id){
+  const acc=accounts.find(a=>a.id===id);if(!acc)return;
+  if(!confirm('Reset lịch sử lệnh? Số dư sẽ trở về ban đầu.'))return;
+  acc.trades=[];acc.balance=acc.initialBalance;
+  saveAccounts(accounts);renderAccList();updateAccBadge();updateStatsDash();
+}
+
+function openAccountStats(id){
+  const acc=accounts.find(a=>a.id===id);if(!acc)return;
+  const stats=calcStats(acc);
+  const pnlTot=acc.balance-acc.initialBalance;
+  const pnlColor=pnlTot>=0?'#3fb950':'#f85149';
+  const trades=acc.trades.slice().reverse(); // newest first
+  let tradeHTML='';
+  if(trades.length){
+    tradeHTML='<div style="margin-top:10px;font-size:11px;color:#8b949e;margin-bottom:5px;">Lịch sử lệnh (mới nhất):</div><div>';
+    tradeHTML+=trades.slice(0,50).map(t=>`
+      <div class="trade-item">
+        <span class="ti-side ${t.side}">${t.side==='buy'?'BUY':'SELL'}</span>
+        <span class="ti-info">${fmtPrice(t.entry)}→${fmtPrice(t.close)} (${t.qty}lot)</span>
+        <span class="ti-reason">${t.reason==='sl'?'SL':t.reason==='tp'?'TP':'MKT'}</span>
+        <span class="ti-pnl ${t.pnl>=0?'pos':'neg'}">${t.pnl>=0?'+':''}${t.pnl.toFixed(2)}</span>
+      </div>`).join('');
+    tradeHTML+='</div>';
+    if(trades.length>50)tradeHTML+=`<div class="hint" style="text-align:center;">... và ${trades.length-50} lệnh khác</div>`;
+  }else{tradeHTML='<div class="empty-state">Chưa có lệnh nào.</div>';}
+
+  showModal(`📊 Stats — ${acc.name}`,`
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+      <span style="font-size:11px;color:#8b949e;">Balance</span>
+      <span style="font-size:16px;font-weight:700;color:${pnlColor};">${acc.balance.toFixed(2)} <span style="font-size:11px;">(${pnlTot>=0?'+':''}${pnlTot.toFixed(2)})</span></span>
+    </div>
+    <div class="stat-grid">
+      <div class="stat-box"><div class="stat-val neu">${stats.total}</div><div class="stat-lbl">Tổng lệnh</div></div>
+      <div class="stat-box"><div class="stat-val ${parseFloat(stats.winRate)>=50?'pos':'neg'}">${stats.winRate}%</div><div class="stat-lbl">Win Rate</div></div>
+      <div class="stat-box"><div class="stat-val ${stats.profitFactor==='∞'||parseFloat(stats.profitFactor)>=1?'pos':stats.profitFactor==='--'?'neu':'neg'}">${stats.profitFactor}</div><div class="stat-lbl">Profit Factor</div></div>
+      <div class="stat-box"><div class="stat-val ${parseFloat(stats.avgRR)>=1?'pos':'warn'}">${stats.avgRR}</div><div class="stat-lbl">Avg R:R</div></div>
+    </div>
+    ${tradeHTML}
+  `,[{label:'Đóng',cls:'m-btn-g',fn:closeModal}]);
+}
+
+function calcStats(acc){
+  const t=acc.trades||[];
+  if(!t.length)return{total:0,wins:0,winRate:'0.0',profitFactor:'--',avgRR:'--'};
+  const wins=t.filter(x=>x.pnl>0).length;
+  const gp=t.filter(x=>x.pnl>0).reduce((s,x)=>s+x.pnl,0);
+  const gl=Math.abs(t.filter(x=>x.pnl<0).reduce((s,x)=>s+x.pnl,0));
+  const rrArr=t.filter(x=>x.rr>0&&isFinite(x.rr));
+  const avgRR=rrArr.length?(rrArr.reduce((s,x)=>s+x.rr,0)/rrArr.length):0;
+  return{
+    total:t.length,wins,
+    winRate:(wins/t.length*100).toFixed(1),
+    profitFactor:gl>0?(gp/gl).toFixed(2):gp>0?'∞':'--',
+    avgRR:avgRR>0?avgRR.toFixed(2):'--'
+  };
+}
+
+function renderAccList(){
+  const el=document.getElementById('acc-list');
+  if(!accounts.length){el.innerHTML='<div class="empty-state">Chưa có tài khoản nào.<br>Nhấn "+ Tạo Account" để bắt đầu.</div>';return;}
+  el.innerHTML=accounts.map(acc=>{
+    const stats=calcStats(acc);
+    const pnl=acc.balance-acc.initialBalance;
+    const isAct=activeAccId===acc.id;
+    return`<div class="item-card${isAct?' active-item':''}">
+      <div class="item-name">${esc(acc.name)}${isAct?' <span style="font-size:9px;color:#1f6feb;border:1px solid #1f6feb;border-radius:3px;padding:1px 4px;margin-left:4px;">ACTIVE</span>':''}</div>
+      <div class="item-sub">
+        Balance: <b style="color:${pnl>=0?'#3fb950':'#f85149'}">${acc.balance.toFixed(2)}</b> (${pnl>=0?'+':''}${pnl.toFixed(2)}) &nbsp;·&nbsp; ${stats.total} lệnh
+        ${stats.total?`&nbsp;·&nbsp; WR:<b style="color:${parseFloat(stats.winRate)>=50?'#3fb950':'#f85149'}">${stats.winRate}%</b> PF:<b>${stats.profitFactor}</b>`:''}
+      </div>
+      <div class="item-actions">
+        <button class="ia ia-blue" onclick="selectAccount('${acc.id}')">✓ Chọn</button>
+        <button class="ia ia-green" onclick="openAccountStats('${acc.id}')">📊 Stats</button>
+        <button class="ia ia-gray" onclick="openEditAccount('${acc.id}')">✎ Sửa</button>
+        <button class="ia ia-orange" onclick="resetAccountTrades('${acc.id}')">↩ Reset</button>
+        <button class="ia ia-red" onclick="deleteAccount('${acc.id}')">✕ Xóa</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function updateAccBadge(){
+  const acc=accounts.find(a=>a.id===activeAccId);
+  const el=document.getElementById('acct-badge');
+  if(acc){el.textContent=acc.name;el.classList.add('live');}
+  else{el.textContent='Chưa chọn tài khoản';el.classList.remove('live');}
+  updateStatsDash();
+}
+
+function updateStatsDash(){
+  const dash=document.getElementById('stats-dash');
+  const acc=accounts.find(a=>a.id===activeAccId);
+  if(!acc){dash.classList.remove('show');return;}
+  dash.classList.add('show');
+  const s=calcStats(acc);
+  const pnl=acc.balance-acc.initialBalance;
+  const pnlEl=document.getElementById('sd-pnl');
+  const wrEl=document.getElementById('sd-wr');
+  const rrEl=document.getElementById('sd-rr');
+  const pfEl=document.getElementById('sd-pf');
+  document.getElementById('sd-trades').textContent=s.total;
+  pnlEl.textContent=(pnl>=0?'+':'')+pnl.toFixed(2);
+  pnlEl.className='sd-val '+(pnl>0?'pos':pnl<0?'neg':'neu');
+  wrEl.textContent=s.total?s.winRate+'%':'--%';
+  wrEl.className='sd-val '+(s.total?(parseFloat(s.winRate)>=50?'pos':'neg'):'neu');
+  rrEl.textContent=s.avgRR!='--'?s.avgRR:'--';
+  rrEl.className='sd-val '+(s.avgRR!='--'?(parseFloat(s.avgRR)>=1?'pos':'warn'):'neu');
+  pfEl.textContent=s.profitFactor!='--'?s.profitFactor:'--';
+  pfEl.className='sd-val '+(s.profitFactor==='∞'?'pos':s.profitFactor!=='--'?(parseFloat(s.profitFactor)>=1?'pos':'neg'):'neu');
+}
+
+// ════════════════════════════════════════════════════════════════
+// MODAL SYSTEM
+// ════════════════════════════════════════════════════════════════
+function showModal(title,bodyHTML,buttons){
+  document.getElementById('modal-title-text').textContent=title;
+  document.getElementById('modal-body').innerHTML=bodyHTML;
+  const footer=document.getElementById('modal-footer');
+  footer.innerHTML='';
+  (buttons||[]).forEach(b=>{
+    const btn=document.createElement('button');
+    btn.className='m-btn '+(b.cls||'m-btn-g');
+    btn.textContent=b.label;
+    btn.onclick=b.fn;
+    footer.appendChild(btn);
+  });
+  document.getElementById('modal').classList.add('show');
+}
+function closeModal(){document.getElementById('modal').classList.remove('show');}
+document.getElementById('modal-close').onclick=closeModal;
+document.getElementById('modal').addEventListener('click',e=>{if(e.target===document.getElementById('modal'))closeModal();});
+
+// ════════════════════════════════════════════════════════════════
+// CHART ENGINE (adapted from original)
+// ════════════════════════════════════════════════════════════════
+const canvas=document.getElementById('main-canvas'),ctx=canvas.getContext('2d');
+const PAD={top:12,bottom:28,left:4,right:62},VOL_H=100;
+let CHART_H=300,CHART_W=360;
+
+function floorTf(ms,tf){return Math.floor(ms/(tf*60000))*(tf*60000);}
+
+// cutoffMs: if provided, only aggregate baseTicks with t <= cutoffMs (replay mode anti-lookahead)
+// Single source of truth for "which candle does this 1m bar belong to" (used by rebuild, step, patch)
+// TF >= 1D → local calendar day (matches what the user sees); otherwise epoch-aligned bucket
+function candleKey(ms){
+  if(tfMin>=1440){const d=new Date(ms);return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate();}
+  return floorTf(ms,tfMin);
+}
+
+function rebuildFromBase(cutoffMs){
+  let src=baseTicks;
+  if(cutoffMs!=null){
+    // baseTicks is sorted → binary search last bar with t<=cutoff, then slice (no future bars ever included)
+    let lo=0,hi=baseTicks.length-1,end=-1;
+    while(lo<=hi){const mid=(lo+hi)>>1;if(baseTicks[mid].t<=cutoffMs){end=mid;lo=mid+1;}else hi=mid-1;}
+    src=baseTicks.slice(0,end+1);
+  }
+
+  if(!src.length){candles=[];return;}
+
+  // 1D — use baseTicks directly (each baseTick is already 1m, aggregate to daily)
+  if(tfMin>=1440){
+    const r=[];let g=null;
+    for(const t of src){
+      const dayKey=candleKey(t.t);
+      if(!g||g._key!==dayKey){
+        if(g)r.push(g);
+        g={o:t.o,h:t.h,l:t.l,c:t.c,v:t.v||0,t:t.t,_key:dayKey};
+      }else{g.h=Math.max(g.h,t.h);g.l=Math.min(g.l,t.l);g.c=t.c;g.v=(g.v||0)+(t.v||0);}
+    }
+    if(g)r.push(g);
+    candles=r.map(({_key,...rest})=>rest);
+    return;
+  }
+
+  if(tfMin===1){candles=src.slice();return;}
+
+  const r=[];let g=null;
+  for(const t of src){
+    const cs=floorTf(t.t,tfMin);
+    if(!g||g.t!==cs){if(g)r.push(g);g={o:t.o,h:t.h,l:t.l,c:t.c,v:t.v||0,t:cs};}
+    else{g.h=Math.max(g.h,t.h);g.l=Math.min(g.l,t.l);g.c=t.c;g.v=(g.v||0)+(t.v||0);}
+  }
+  if(g)r.push(g);
+  candles=r;
+}
+
+function resize(){
+  const w=document.getElementById('chart-wrap');const dpr=window.devicePixelRatio||1;
+  CHART_W=w.clientWidth||360;CHART_H=w.clientHeight||300;
+  canvas.width=Math.round(CHART_W*dpr);canvas.height=Math.round(CHART_H*dpr);
+  canvas.style.width=CHART_W+'px';canvas.style.height=CHART_H+'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);_rafPending=false;_drawNow();
+}
+
+function getVis(){
+  // endIdx = last candle we're allowed to show (replay: cap at replayIndex)
+  const endIdx=replayMode?Math.min(replayIndex,candles.length-1):candles.length-1;
+  // ri = rightmost candle slot index. Negative anchorIndex = empty space on right.
+  const ri=endIdx-anchorIndex;
+  const li=ri-visibleCount+1;
+  // Only slice up to endIdx, never beyond
+  const sliceEnd=Math.min(ri+1, endIdx+1);
+  const sliceStart=Math.max(0,li);
+  const slice=(sliceEnd>sliceStart)?candles.slice(sliceStart,sliceEnd):[];
+  // leftPad: empty slots on the left (when scrolled far right)
+  const leftPad=Math.max(0,-li);
+  // rightPad: empty slots on the right (when anchorIndex < 0)
+  const rightPad=Math.max(0, visibleCount - leftPad - slice.length);
+  return{slice,leftPad,rightPad};
+}
+function pH(){return CHART_H-PAD.top-PAD.bottom-VOL_H-4;}
+function p2y(p){return PAD.top+pH()*(1-(p-bounds.min)/(bounds.max-bounds.min||1));}
+function y2p(y){return bounds.max-((y-PAD.top)/pH())*(bounds.max-bounds.min||1);}
+function vtop(){return CHART_H-PAD.bottom-VOL_H;}
+function fmt(ms){const d=new Date(ms);if(tfMin>=1440)return d.getDate().toString().padStart(2,'0')+'/'+(d.getMonth()+1).toString().padStart(2,'0');return d.getHours().toString().padStart(2,'0')+':'+d.getMinutes().toString().padStart(2,'0');}
+function tsX(ts){const{slice,leftPad}=getVis();const cw=(CHART_W-PAD.left-PAD.right)/visibleCount;for(let i=0;i<slice.length;i++){if(slice[i].t<=ts&&(i===slice.length-1||slice[i+1].t>ts))return PAD.left+(leftPad+i+.5)*cw;}if(slice.length&&ts<slice[0].t)return PAD.left;return null;}
+function hA(h,a){const r=parseInt(h.slice(1,3),16),g=parseInt(h.slice(3,5),16),b=parseInt(h.slice(5,7),16);return`rgba(${r},${g},${b},${a})`;}
+function rr(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.lineTo(x+w-r,y);c.arcTo(x+w,y,x+w,y+r,r);c.lineTo(x+w,y+h-r);c.arcTo(x+w,y+h,x+w-r,y+h,r);c.lineTo(x+r,y+h);c.arcTo(x,y+h,x,y+h-r,r);c.lineTo(x,y+r);c.arcTo(x,y,x+r,y,r);c.closePath();}
+
+let _rafPending=false;
+function draw(){if(_rafPending)return;_rafPending=true;requestAnimationFrame(()=>{_rafPending=false;try{_drawNow();updateChartBtnState();}catch(e){console.warn('draw:',e);}});}
+
+function _drawNow(){
+  const W=CHART_W;ctx.clearRect(0,0,W,CHART_H);ctx.fillStyle='#0d1117';ctx.fillRect(0,0,W,CHART_H);
+  const{slice,leftPad,rightPad}=getVis();if(!slice.length&&!replayMode){ctx.fillStyle='#484f58';ctx.font='12px monospace';ctx.textAlign='center';ctx.fillText('Import CSV để xem dữ liệu',W/2,CHART_H/2);return;}
+  if(!drag&&!yMan){
+    const prices=slice.flatMap(c=>[c.h,c.l]);
+    if(position){
+      prices.push(position.entry);
+      if(position.sl>0)prices.push(position.sl);
+      if(position.tp>0)prices.push(position.tp);
+    }
+    if(pendingLimitOrder){prices.push(pendingLimitOrder.entry);if(pendingLimitOrder.sl>0)prices.push(pendingLimitOrder.sl);if(pendingLimitOrder.tp>0)prices.push(pendingLimitOrder.tp);}
+    if(limitMode&&!['mktSLTP','editSLTP'].includes(limitMode))prices.push(dEN,dSL,dTP);
+    if(prices.length){const pad=(Math.max(...prices)-Math.min(...prices))*0.08||2;cachedB.min=Math.min(...prices)-pad;cachedB.max=Math.max(...prices)+pad;}
+  }
+  bounds.min=yMan?yMin:cachedB.min;bounds.max=yMan?yMax:cachedB.max;
+  volMax=Math.max(...slice.map(c=>c.v||0),1);
+  // cw is always based on full visibleCount so right empty space is preserved
+  const chartW=W-PAD.left-PAD.right,cw=chartW/visibleCount,bw=Math.max(1,cw*.65),vt=vtop();
+
+  // Grid
+  ctx.lineWidth=.5;ctx.strokeStyle='#21262d';ctx.setLineDash([]);
+  const ps=(bounds.max-bounds.min)/6;ctx.font='9px monospace';ctx.textAlign='right';ctx.fillStyle='#484f58';
+  for(let i=0;i<=6;i++){const p=bounds.min+ps*i,y=p2y(p);if(y>PAD.top&&y<vt-2){ctx.beginPath();ctx.moveTo(PAD.left,y);ctx.lineTo(W-PAD.right,y);ctx.stroke();ctx.fillText(p.toFixed(2),W-1,y-2);}}
+  ctx.strokeStyle='#21262d';ctx.lineWidth=.5;ctx.beginPath();ctx.moveTo(PAD.left,vt);ctx.lineTo(W-PAD.right,vt);ctx.stroke();
+
+  // PnL zones (filled position with SL/TP)
+  if(position?.filled&&position.sl>0&&position.tp>0){
+    const eY=p2y(position.entry),tY=p2y(position.tp),sY=p2y(position.sl);
+    let xS=PAD.left;const fx=tsX(position.filledTimestamp);if(fx!==null)xS=fx;const xE=W-PAD.right;
+    if(xE>xS){
+      if(position.side==='buy'){ctx.fillStyle='rgba(63,185,80,.1)';ctx.fillRect(xS,tY,xE-xS,eY-tY);ctx.fillStyle='rgba(248,81,73,.1)';ctx.fillRect(xS,eY,xE-xS,sY-eY);}
+      else{ctx.fillStyle='rgba(63,185,80,.1)';ctx.fillRect(xS,eY,xE-xS,tY-eY);ctx.fillStyle='rgba(248,81,73,.1)';ctx.fillRect(xS,sY,xE-xS,eY-sY);}
+    }
+  }
+
+  // Candles + Volume
+  slice.forEach((c,i)=>{
+    const si=leftPad+i,x=PAD.left+(si+.5)*cw,bull=c.c>=c.o,col=bull?'#3fb950':'#f85149';
+    ctx.strokeStyle=col;ctx.lineWidth=1;
+    const ch=p2y(c.h),cl=p2y(c.l);
+    if(cl<vt){ctx.beginPath();ctx.moveTo(x,Math.max(PAD.top,ch));ctx.lineTo(x,Math.min(vt-2,cl));ctx.stroke();
+      const by=Math.min(p2y(c.o),p2y(c.c)),bh=Math.max(1,Math.abs(p2y(c.c)-p2y(c.o)));
+      if(by<vt-2){ctx.fillStyle=col;ctx.fillRect(x-bw/2,by,bw,Math.min(bh,vt-2-by));}}
+    const vh=Math.max(1,(c.v||0)/volMax*(VOL_H-4));
+    ctx.fillStyle=bull?'rgba(63,185,80,.45)':'rgba(248,81,73,.45)';ctx.fillRect(x-bw/2,vt+VOL_H-4-vh,bw,vh);
+  });
+
+  // Current price line — positioned at last candle's x, extends to right edge
+  if(currentPrice>0){
+    const cpY=p2y(currentPrice);
+    if(cpY>PAD.top&&cpY<vt){
+      // x position of last visible candle (or rightmost data candle)
+      const lastSlotIdx=leftPad+slice.length-1; // slot index of last candle
+      const lastCandleX=slice.length>0?PAD.left+(lastSlotIdx+1)*cw:PAD.left;
+      const lineColor=replayMode?'#1f6feb':'#1f6feb';
+      ctx.strokeStyle=lineColor;ctx.lineWidth=1;ctx.setLineDash([4,3]);
+      ctx.beginPath();ctx.moveTo(PAD.left,cpY);ctx.lineTo(W-PAD.right,cpY);ctx.stroke();ctx.setLineDash([]);
+      ctx.fillStyle=lineColor;rr(ctx,W-PAD.right,cpY-8,PAD.right-1,16,2);ctx.fill();
+      ctx.fillStyle='#fff';ctx.font='bold 9px monospace';ctx.textAlign='center';
+      ctx.fillText(currentPrice.toFixed(2),W-PAD.right+(PAD.right-1)/2,cpY+3);
+    }
+  }
+
+  // Time labels
+  const nS=[1,2,3,4,5,6,10,12,15,20,30,60],rs=Math.ceil(48/cw),ls=nS.find(s=>s>=rs)||rs;
+  ctx.fillStyle='#484f58';ctx.font='9px monospace';ctx.textAlign='center';
+  slice.forEach((c,i)=>{const si=leftPad+i;if(si%ls===0)ctx.fillText(fmt(c.t),PAD.left+(si+.5)*cw,CHART_H-4);});
+
+  // Limit draft lines (user is dragging entry/SL/TP)
+  if(limitMode&&!['mktSLTP','editSLTP','cancelLmt'].includes(limitMode)){
+    drawOL(dTP,'#3fb950','TP ↕',true,W);drawOL(dEN,'#f0883e','Entry ↕',true,W);drawOL(dSL,'#f85149','SL ↕',true,W);
+  }
+  // mktSLTP / editSLTP — drag SL/TP after fill
+  if(['mktSLTP','editSLTP'].includes(limitMode)){
+    drawOL(dTP,'#3fb950','TP ↕',true,W,false,false,true);
+    drawOL(dSL,'#f85149','SL ↕',true,W,false,false,true);
+    if(position)drawOL(position.entry,'#e6edf3','ENTRY',false,W,true);
+  }
+  // Pending limit order (waiting to trigger)
+  if(pendingLimitOrder&&!position){
+    const pl=pendingLimitOrder;
+    if(pl.sl>0)drawOL(pl.sl,'#f85149','SL',false,W,false,false,false,true);
+    if(pl.tp>0)drawOL(pl.tp,'#3fb950','TP',false,W,false,false,false,true);
+    drawOL(pl.entry,'#f0883e',`${pl.side.toUpperCase()} LMT @ ${pl.entry.toFixed(2)}`,false,W,false,false,false,false);
+  }
+  // Active position lines
+  if(position&&!['mktSLTP','editSLTP'].includes(limitMode)){
+    if(position.filled){
+      if(position.tp>0)drawOL(position.tp,'#3fb950','TP ✎',false,W,true,false,true);
+      if(position.sl>0)drawOL(position.sl,'#f85149','SL ✎',false,W,true,false,true);
+      const entLbl=position.sl>0||position.tp>0?'ENTRY ✎':'ENTRY ← tap SL/TP';
+      drawOL(position.entry,'#e6edf3',entLbl,false,W,true);
+    }else{
+      if(position.tp>0)drawOL(position.tp,'#3fb950','TP (chờ khớp)',false,W,false,false,false,true);
+      if(position.sl>0)drawOL(position.sl,'#f85149','SL (chờ khớp)',false,W,false,false,false,true);
+      drawOL(position.entry,'#f0883e','LMT (tap để huỷ)',false,W,false);
+    }
+  }
+
+  // Button visibility
+  const _cb=document.getElementById('btn-close-pos');
+  const _cl=document.getElementById('btn-cancel-lmt');
+  const _bm=document.getElementById('btn-buy-mkt');
+  const _sm=document.getElementById('btn-sell-mkt');
+  const _bl=document.getElementById('btn-buy-lmt');
+  const _sl=document.getElementById('btn-sell-lmt');
+  if(replayMode){
+    const hasFilled=!!(position?.filled);
+    const hasPending=!!(pendingLimitOrder&&!position);
+    const hasPos=!!(position||pendingLimitOrder);
+    _cb.style.display=hasFilled?'':'none';
+    _cl.style.display=hasPending?'':'none';
+    [_bm,_sm,_bl,_sl].forEach(b=>{b.style.opacity=hasPos?'0.35':'1';b.style.pointerEvents=hasPos?'none':'auto';});
+  }
+
+  // Y-axis hint
+  if(isOn&&(mX>=W-PAD.right||isYD)){ctx.fillStyle='rgba(139,148,158,.04)';ctx.fillRect(W-PAD.right,PAD.top,PAD.right,CHART_H-PAD.top-PAD.bottom);}
+  if(yMan){ctx.fillStyle='rgba(240,136,62,.85)';rr(ctx,W-PAD.right+2,PAD.top+2,18,14,3);ctx.fill();ctx.fillStyle='#0d1117';ctx.font='bold 8px monospace';ctx.textAlign='center';ctx.fillText('A',W-PAD.right+11,PAD.top+11);}
+
+  // Crosshair
+  const vt2=vtop();
+  if(isOn&&mX>=PAD.left&&mX<=W-PAD.right&&mY>=PAD.top&&mY<vt2){
+    ctx.strokeStyle='rgba(139,148,158,.35)';ctx.lineWidth=.7;ctx.setLineDash([3,3]);
+    ctx.beginPath();ctx.moveTo(mX,PAD.top);ctx.lineTo(mX,vt2);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(PAD.left,mY);ctx.lineTo(W-PAD.right,mY);ctx.stroke();ctx.setLineDash([]);
+    const hp=y2p(mY);ctx.fillStyle='#484f58';rr(ctx,W-PAD.right,mY-8,PAD.right-1,16,2);ctx.fill();
+    ctx.fillStyle='#c9d1d9';ctx.font='9px monospace';ctx.textAlign='center';ctx.fillText(hp.toFixed(2),W-PAD.right+(PAD.right-1)/2,mY+3);
+    const si=Math.floor((mX-PAD.left)/cw),ci=si-leftPad;
+    if(ci>=0&&ci<slice.length){
+      const cv=slice[ci],tx=PAD.left+(si+.5)*cw,tl=fmt(cv.t),tw=ctx.measureText(tl).width+8;
+      ctx.fillStyle='#484f58';rr(ctx,tx-tw/2,CHART_H-PAD.bottom+2,tw,14,2);ctx.fill();ctx.fillStyle='#c9d1d9';ctx.fillText(tl,tx,CHART_H-PAD.bottom+12);
+      const bull=cv.c>=cv.o;
+      document.getElementById('ohlc-bar').innerHTML=`<span style="color:#8b949e;margin-right:5px;">${tl}</span>O:<b style="color:#e6edf3;margin:0 3px 0 2px;">${cv.o.toFixed(2)}</b>H:<b style="color:#3fb950;margin:0 3px 0 2px;">${cv.h.toFixed(2)}</b>L:<b style="color:#f85149;margin:0 3px 0 2px;">${cv.l.toFixed(2)}</b>C:<b style="color:${bull?'#3fb950':'#f85149'};margin:0 3px 0 2px;">${cv.c.toFixed(2)}</b><span style="color:#8b949e;margin-left:3px;">V:${(cv.v||0).toFixed(0)}</span>`;
+    }
+  }else if(!isOn){document.getElementById('ohlc-bar').textContent=replayMode?(candles[replayIndex]?`Replay: ${fmtDateTime(candles[replayIndex].t)}`:'Replay...'):'Chạm chart để xem OHLC';}
+}
+
+function drawOL(price,color,label,isDrag,W,fi,dP,glow,dim){
+  const y=p2y(price),re=W-PAD.right,vt=vtop();if(!price||y<PAD.top||y>vt)return;
+  if(dim){
+    ctx.save();ctx.strokeStyle=color;ctx.lineWidth=1;ctx.setLineDash([4,5]);ctx.globalAlpha=.32;
+    ctx.beginPath();ctx.moveTo(PAD.left,y);ctx.lineTo(re,y);ctx.stroke();ctx.setLineDash([]);
+    ctx.font='9px monospace';const lt=label+': '+price.toFixed(2),tw=ctx.measureText(lt).width,tagW=tw+10,tagH=13,tagX=PAD.left+3,tagY=y-tagH-2;
+    ctx.fillStyle=hA(color,.1);ctx.strokeStyle=hA(color,.3);ctx.lineWidth=.6;
+    rr(ctx,tagX,tagY,tagW,tagH,3);ctx.fill();ctx.stroke();
+    ctx.fillStyle=hA(color,.5);ctx.textAlign='left';ctx.fillText(lt,tagX+5,tagY+tagH-3);
+    ctx.fillStyle=hA(color,.2);rr(ctx,re+1,y-7,PAD.right-2,14,2);ctx.fill();
+    ctx.fillStyle=hA(color,.6);ctx.font='9px monospace';ctx.textAlign='center';ctx.fillText(price.toFixed(2),re+1+(PAD.right-2)/2,y+3);
+    ctx.restore();return;
+  }
+  if(glow){ctx.save();ctx.strokeStyle=color;ctx.lineWidth=6;ctx.globalAlpha=.15;ctx.beginPath();ctx.moveTo(PAD.left,y);ctx.lineTo(re,y);ctx.stroke();ctx.restore();}
+  ctx.strokeStyle=color;ctx.lineWidth=glow?2:fi?1.5:1;ctx.setLineDash(fi||glow?[]:[5,4]);ctx.globalAlpha=glow?1:.85;
+  ctx.beginPath();ctx.moveTo(PAD.left,y);ctx.lineTo(re,y);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;
+  ctx.font=(fi||glow?'bold ':'')+' 10px monospace';
+  const lt=label+': '+price.toFixed(2),tw=ctx.measureText(lt).width,tagW=tw+12,tagH=15,tagX=PAD.left+3,tagY=y-tagH-2;
+  ctx.fillStyle=hA(color,glow?.3:.18);ctx.strokeStyle=color;ctx.lineWidth=glow?1.2:.8;rr(ctx,tagX,tagY,tagW,tagH,3);ctx.fill();ctx.stroke();
+  ctx.fillStyle=color;ctx.textAlign='left';ctx.fillText(lt,tagX+6,tagY+tagH-3);
+  ctx.fillStyle=color;rr(ctx,re+1,y-8,PAD.right-2,16,2);ctx.fill();ctx.fillStyle='#0d1117';ctx.font='bold 9px monospace';ctx.textAlign='center';ctx.fillText(price.toFixed(2),re+1+(PAD.right-2)/2,y+3);
+}
+
+// ════════════════════════════════════════════════════════════════
+// HIT DETECTION
+// ════════════════════════════════════════════════════════════════
+function hitY(cy){
+  const TH=14;
+  if(['mktSLTP','editSLTP'].includes(limitMode)){
+    for(const[id,p]of[['sl',dSL],['tp',dTP]]){if(Math.abs(p2y(p)-cy)<TH)return id;}return null;
+  }
+  if(limitMode&&!['cancelLmt'].includes(limitMode)){
+    for(const[id,p]of[['sl',dSL],['tp',dTP],['entry',dEN]]){if(Math.abs(p2y(p)-cy)<TH)return id;}return null;
+  }
+  if(pendingLimitOrder&&!position){
+    if(Math.abs(p2y(pendingLimitOrder.entry)-cy)<TH)return'cancelLmt';
+  }
+  if(position){
+    if(!position.filled){if(position.entry>0&&Math.abs(p2y(position.entry)-cy)<TH)return'cancelLmt';}
+    else{
+      // Filled position: SL/TP draggable directly, entry = open SLTP editor
+      if(position.sl>0&&Math.abs(p2y(position.sl)-cy)<TH)return'pos-sl';
+      if(position.tp>0&&Math.abs(p2y(position.tp)-cy)<TH)return'pos-tp';
+      if(Math.abs(p2y(position.entry)-cy)<TH)return(position.sl>0||position.tp>0)?'editEntry':'mktEntry';
+    }
+  }
+  return null;
+}
+function zn(cx,cy){if(cx>=CHART_W-PAD.right)return'y';if(cy>=CHART_H-PAD.bottom)return'x';return'c';}
+
+// ════════════════════════════════════════════════════════════════
+// MOUSE / TOUCH EVENTS
+// ════════════════════════════════════════════════════════════════
+canvas.addEventListener('mouseenter',()=>isOn=true);
+canvas.addEventListener('mouseleave',()=>{isOn=false;isPan=false;isYD=false;isXD=false;draw();});
+canvas.addEventListener('mousemove',e=>{
+  const rc=canvas.getBoundingClientRect();mX=e.clientX-rc.left;mY=e.clientY-rc.top;
+  if(drag){
+    let np=snapPx(dragSP-(e.clientY-dragSY)*(bounds.max-bounds.min||1)/pH());
+    if(drag==='sl')dSL=np;else if(drag==='tp')dTP=np;
+    else if(drag==='entry')dEN=np;
+    // Direct drag on filled position SL/TP
+    else if(drag==='pos-sl'&&position?.filled)position.sl=np;
+    else if(drag==='pos-tp'&&position?.filled)position.tp=np;
+    draw();return;
+  }
+  if(isYD){const dy=e.clientY-yDSY,sr=yDMax-yDMin,ctr=(yDMax+yDMin)/2,sc=Math.exp(dy*.004);yMan=true;yMin=ctr-(sr*sc)/2;yMax=ctr+(sr*sc)/2;draw();return;}
+  if(isXD){const dx=e.clientX-xDSX;visibleCount=Math.round(Math.min(MAX_VIS,Math.max(MIN_VIS,xDSV*Math.exp(-dx*.006))));draw();return;}
+  if(isPan){const dx=e.clientX-panSX,cw2=(CHART_W-PAD.left-PAD.right)/panSV;
+    anchorIndex=Math.max(MAX_ANC,Math.min(candles.length-MIN_VIS,panSA+Math.round(dx/cw2)));}
+  const z=zn(mX,mY);
+  if(z==='y')canvas.style.cursor='ns-resize';
+  else if(z==='x')canvas.style.cursor='ew-resize';
+  else canvas.style.cursor=hitY(mY)?'ns-resize':isPan?'grabbing':'crosshair';
+  draw();
+});
+canvas.addEventListener('mousedown',e=>{
+  const rc=canvas.getBoundingClientRect(),cx=e.clientX-rc.left,cy=e.clientY-rc.top,z=zn(cx,cy);
+  if(z==='y'){isYD=true;yDSY=e.clientY;yDMin=bounds.min;yDMax=bounds.max;canvas.style.cursor='ns-resize';return;}
+  if(z==='x'){isXD=true;xDSX=e.clientX;xDSV=visibleCount;canvas.style.cursor='ew-resize';return;}
+  const hit=hitY(cy);
+  if(hit==='mktEntry'){activateMktSLTP();return;}
+  if(hit==='editEntry'){activateEditSLTP();return;}
+  if(hit==='cancelLmt'){activateCancelLmt();return;}
+  if(hit==='sl'||hit==='tp'||hit==='entry'){
+    // Drag in limit-draft mode
+    drag=hit;dragSY=e.clientY;dragSP=hit==='sl'?dSL:hit==='tp'?dTP:dEN;return;
+  }
+  if(hit==='pos-sl'&&position?.filled){replayPause();drag='pos-sl';dragSY=e.clientY;dragSP=position.sl;return;}
+  if(hit==='pos-tp'&&position?.filled){replayPause();drag='pos-tp';dragSY=e.clientY;dragSP=position.tp;return;}
+  isPan=true;panSX=e.clientX;panSA=anchorIndex;panSV=visibleCount;canvas.style.cursor='grabbing';
+});
+// Direct drag of SL/TP on a filled position: validate on release, revert if it ended on the wrong side of entry
+function finishPosDrag(){
+  if((drag==='pos-sl'||drag==='pos-tp')&&position?.filled){
+    const buy=position.side==='buy';
+    if(drag==='pos-sl'&&position.sl>0&&(buy?position.sl>=position.entry:position.sl<=position.entry)){
+      position.sl=dragSP;setStatus(buy?'⚠ SL phải DƯỚI Entry (BUY) — đã hoàn lại':'⚠ SL phải TRÊN Entry (SELL) — đã hoàn lại','#f85149');
+    }
+    if(drag==='pos-tp'&&position.tp>0&&(buy?position.tp<=position.entry:position.tp>=position.entry)){
+      position.tp=dragSP;setStatus(buy?'⚠ TP phải TRÊN Entry (BUY) — đã hoàn lại':'⚠ TP phải DƯỚI Entry (SELL) — đã hoàn lại','#f85149');
+    }
+    updatePosPanel();draw();
+  }
+}
+function endPointer(){
+  finishPosDrag();
+  drag=null;isPan=false;isYD=false;isXD=false;canvas.style.cursor='crosshair';
+}
+canvas.addEventListener('mouseup',endPointer);
+window.addEventListener('mouseup',endPointer); // released outside the canvas → don't leave a stuck drag
+canvas.addEventListener('dblclick',e=>{const rc=canvas.getBoundingClientRect();if(zn(e.clientX-rc.left,e.clientY-rc.top)==='y'){yMan=false;draw();}});
+canvas.addEventListener('wheel',e=>{e.preventDefault();visibleCount=Math.round(Math.min(MAX_VIS,Math.max(MIN_VIS,visibleCount*(e.deltaY>0?1.1:.9))));draw();},{passive:false});
+
+function pinchD(t){const dx=t[0].clientX-t[1].clientX,dy=t[0].clientY-t[1].clientY;return Math.sqrt(dx*dx+dy*dy);}
+canvas.addEventListener('touchstart',e=>{
+  const rc=canvas.getBoundingClientRect();
+  if(e.touches.length===1){
+    const tx=e.touches[0].clientX,ty=e.touches[0].clientY,cx=tx-rc.left,cy=ty-rc.top,z=zn(cx,cy);
+    if(z==='y'){isYD=true;yDSY=ty;yDMin=bounds.min;yDMax=bounds.max;e.preventDefault();return;}
+    if(z==='x'){isXD=true;xDSX=tx;xDSV=visibleCount;e.preventDefault();return;}
+    const hit=hitY(cy);
+    if(hit==='mktEntry'){activateMktSLTP();e.preventDefault();return;}
+    if(hit==='editEntry'){activateEditSLTP();e.preventDefault();return;}
+    if(hit==='cancelLmt'){activateCancelLmt();e.preventDefault();return;}
+    if(hit==='sl'||hit==='tp'||hit==='entry'){drag=hit;dragSY=ty;dragSP=hit==='sl'?dSL:hit==='tp'?dTP:dEN;e.preventDefault();return;}
+    if((hit==='pos-sl'||hit==='pos-tp')&&position?.filled){replayPause();drag=hit;dragSY=ty;dragSP=hit==='pos-sl'?position.sl:position.tp;e.preventDefault();return;}
+    isPan=true;panSX=tx;panSA=anchorIndex;panSV=visibleCount;
+  }else if(e.touches.length===2){isPan=false;isYD=false;isXD=false;lastPD=pinchD(e.touches);lastPV=visibleCount;}
+  e.preventDefault();
+},{passive:false});
+canvas.addEventListener('touchmove',e=>{
+  if(drag){
+    let np=snapPx(dragSP-(e.touches[0].clientY-dragSY)*(bounds.max-bounds.min||1)/pH());
+    if(drag==='sl')dSL=np;else if(drag==='tp')dTP=np;else if(drag==='entry')dEN=np;
+    else if(drag==='pos-sl'&&position?.filled)position.sl=np;
+    else if(drag==='pos-tp'&&position?.filled)position.tp=np;
+    draw();e.preventDefault();return;
+  }
+  if(isYD&&e.touches.length===1){const dy=e.touches[0].clientY-yDSY,sr=yDMax-yDMin,ctr=(yDMax+yDMin)/2,sc=Math.exp(dy*.004);yMan=true;yMin=ctr-(sr*sc)/2;yMax=ctr+(sr*sc)/2;draw();e.preventDefault();return;}
+  if(isXD&&e.touches.length===1){const dx=e.touches[0].clientX-xDSX;visibleCount=Math.round(Math.min(MAX_VIS,Math.max(MIN_VIS,xDSV*Math.exp(-dx*.006))));draw();e.preventDefault();return;}
+  if(e.touches.length===1&&isPan){const dx=e.touches[0].clientX-panSX,cw2=(CHART_W-PAD.left-PAD.right)/panSV;
+    anchorIndex=Math.max(MAX_ANC,Math.min(candles.length-MIN_VIS,panSA+Math.round(dx/cw2)));draw();}
+  else if(e.touches.length===2&&lastPD!==null){visibleCount=Math.round(Math.min(MAX_VIS,Math.max(MIN_VIS,lastPV*(lastPD/pinchD(e.touches)))));draw();}
+  e.preventDefault();
+},{passive:false});
+canvas.addEventListener('touchend',e=>{
+  if(e.touches.length<2)lastPD=null;
+  if(e.touches.length===0){finishPosDrag();drag=null;isPan=false;isYD=false;isXD=false;}
+},{passive:false});
+
+// ════════════════════════════════════════════════════════════════
+// REPLAY ENGINE — replayBaseIdx is source of truth (index in baseTicks[])
+// rebuildFromBase(cutoffMs) ensures no future data leaks into candles[]
+// ════════════════════════════════════════════════════════════════
+
+// Snap baseIdx to last 1m bar in the current TF candle (only used for advance, NOT for jump/random)
+function snapToTFCandleEnd(idx){
+  if(!baseTicks.length)return idx;
+  idx=Math.max(0,Math.min(idx,baseTicks.length-1));
+  const key=candleKey(baseTicks[idx].t);
+  let last=idx;
+  while(last+1<baseTicks.length&&candleKey(baseTicks[last+1].t)===key)last++;
+  return last;
+}
+
+// Patch the last (partial) candle: only show Open→Close, suppress H/L to avoid lookahead
+// Called after any rebuild when replayBaseIdx may be mid-candle
+function patchCurrentCandle(){
+  if(tfMin===1||!candles.length||!baseTicks[replayBaseIdx])return;
+  const next=baseTicks[replayBaseIdx+1];
+  // partial ⇔ the very next 1m bar still belongs to the same TF candle
+  if(!next||candleKey(next.t)!==candleKey(baseTicks[replayBaseIdx].t))return;
+  const lastC=candles[candles.length-1];
+  const o=lastC.o;                       // already = open of the first 1m bar of this candle
+  const c=baseTicks[replayBaseIdx].c;    // = close of the latest revealed 1m bar
+  lastC.c=c;
+  lastC.h=Math.max(o,c);                 // only O and C are known "for sure" → no wicks (no look-ahead)
+  lastC.l=Math.min(o,c);
+}
+
+// Core: rebuild candles up to replayBaseIdx, update replayIndex, patch partial candle
+function rebuildReplayCandles(){
+  const cutoffMs=baseTicks[replayBaseIdx]?.t;
+  if(cutoffMs!=null)rebuildFromBase(cutoffMs);
+  else rebuildFromBase();
+  patchCurrentCandle(); // remove H/L lookahead from partial last candle
+  replayIndex=Math.max(0,candles.length-1);
+  currentPrice=candles[replayIndex]?.c||0;
+}
+
+// Check SL/TP against each newly revealed 1m bar (granular, avoids missing intra-candle hits)
+function checkNewBars(prevBaseIdx,newBaseIdx){
+  for(let i=prevBaseIdx+1;i<=newBaseIdx;i++){
+    // Stop only when nothing to check (no pending order AND no filled position)
+    if(!pendingLimitOrder&&!position?.filled)break;
+    checkHitsReplay(baseTicks[i]);
+  }
+}
+
+function startReplay(){
+  if(!baseTicks.length){setStatus('⚠ Không có dữ liệu để replay','#f85149');return;}
+  if(!accounts.some(a=>a.id===activeAccId))activeAccId=null; // stale id (account deleted) → ask again
+  if(!activeAccId){
+    if(!accounts.length){showModal('Cần tài khoản',`<div class="empty-state">Chưa có tài khoản nào.<br>Vào tab Accounts để tạo.</div>`,[{label:'Đóng',cls:'m-btn-g',fn:closeModal}]);return;}
+    const accItems=accounts.map(a=>`<div class="m-acc-item${activeAccId===a.id?' sel':''}" onclick="pickAccAndStart('${a.id}')">
+      <div><div class="m-acc-name">${esc(a.name)}</div><div class="m-acc-bal">Balance: ${a.balance.toFixed(2)}</div></div>
+      <div style="font-size:11px;color:#79c0ff;">→ Chọn</div>
+    </div>`).join('');
+    showModal('Chọn tài khoản để trade',accItems,[{label:'Huỷ',cls:'m-btn-g',fn:closeModal}]);
+    return;
+  }
+  _activateReplay();
+}
+
+function pickAccAndStart(id){
+  activeAccId=id;LS.set('bt_acc_id',id);updateAccBadge();closeModal();_activateReplay();
+}
+
+function _activateReplay(){
+  replayMode=true;
+  // Force 1m TF on start — cleanest starting point
+  tfMin=1;
+  document.getElementById('tf-sel').value='1';
+  // Start with REPLAY_MIN_BARS of context, no forward snap
+  replayBaseIdx=Math.min(REPLAY_MIN_BARS,baseTicks.length-1);
+  anchorIndex=0;
+  position=null;pendingLimitOrder=null;limitMode=null;_closeLock=false;
+  rebuildReplayCandles();
+  document.getElementById('start-area').style.display='none';
+  document.getElementById('trade-area').style.display='block';
+  document.getElementById('replay-bar').classList.add('show');
+  document.getElementById('conf-area').style.display='none';
+  document.getElementById('btn-close-pos').style.display='none';
+  document.getElementById('btn-cancel-lmt').style.display='none';
+  updatePosPanel();updateReplayProgress();updPriceUI(currentPrice);
+  setStatus(`▶ Replay — ${fmtDateTime(baseTicks[replayBaseIdx]?.t||0)}`,'#79c0ff');
+  draw();
+}
+
+function exitReplay(){
+  replayPause();
+  replayMode=false;position=null;pendingLimitOrder=null;limitMode=null;_closeLock=false;
+  document.getElementById('start-area').style.display='flex';
+  document.getElementById('trade-area').style.display='none';
+  document.getElementById('replay-bar').classList.remove('show');
+  document.getElementById('pos-panel').classList.remove('show');
+  document.getElementById('conf-area').style.display='none';
+  anchorIndex=0;
+  // Rebuild full candles (no cutoff)
+  rebuildFromBase();
+  replayIndex=0;
+  currentPrice=candles[candles.length-1]?.c||0;
+  updPriceUI(currentPrice);
+  setStatus('Replay kết thúc','#8b949e');
+  draw();
+}
+
+function replayAdvanceOne(){
+  if(replayBaseIdx>=baseTicks.length-1){replayPause();setStatus('⏹ Hết dữ liệu replay','#f0883e');return;}
+  // Step = one TF candle. If we are mid-candle, first COMPLETE the current candle;
+  // otherwise advance to the end of the next candle (handles gaps/sessions automatically).
+  let nextIdx=snapToTFCandleEnd(replayBaseIdx);
+  if(nextIdx===replayBaseIdx)nextIdx=snapToTFCandleEnd(replayBaseIdx+1);
+  const prevBaseIdx=replayBaseIdx;
+  const prevLen=candles.length;
+  replayBaseIdx=nextIdx;
+  rebuildReplayCandles();
+  // currentPrice = candle close (set by rebuildReplayCandles)
+  // checkNewBars may call closePosition which updates currentPrice = exact SL/TP fill price
+  checkNewBars(prevBaseIdx,replayBaseIdx);
+  // Either way, currentPrice is already the correct value to display — always update topbar
+  updPriceUI(currentPrice);
+  if(anchorIndex<8)anchorIndex=-12;                       // following live edge, keep empty space on the right
+  else anchorIndex+=Math.max(0,candles.length-prevLen);   // user is studying history → keep the same candles on screen
+  updatePosPanel();updateReplayProgress();draw();
+}
+
+function replayBackOne(){
+  if(hasOpenOrder()){setStatus('⚠ Đang có lệnh — đóng/huỷ lệnh trước khi lùi','#f0883e');return;}
+  // Go to the last 1m bar of the PREVIOUS TF candle
+  const key=candleKey(baseTicks[replayBaseIdx].t);
+  let i=replayBaseIdx;
+  while(i>0&&candleKey(baseTicks[i-1].t)===key)i--;   // first 1m bar of current candle
+  let prevIdx=i-1;                                     // last 1m bar of previous candle
+  if(prevIdx<REPLAY_MIN_BARS)prevIdx=REPLAY_MIN_BARS;
+  if(prevIdx>=replayBaseIdx)return;
+  replayBaseIdx=prevIdx;
+  rebuildReplayCandles();
+  updPriceUI(currentPrice);updatePosPanel();updateReplayProgress();draw();
+}
+
+function replayPlay(){
+  if(replayPlaying)return;
+  replayPlaying=true;
+  document.getElementById('rb-play').textContent='⏸';
+  document.getElementById('rb-play').classList.add('playing');
+  document.getElementById('rb-play').classList.remove('paused');
+  const speed=parseInt(document.getElementById('replay-speed').value)||300;
+  replayTimer=setInterval(()=>{
+    if(!replayPlaying){clearInterval(replayTimer);return;}
+    replayAdvanceOne();
+  },speed);
+}
+
+function replayPause(){
+  replayPlaying=false;
+  if(replayTimer){clearInterval(replayTimer);replayTimer=null;}
+  document.getElementById('rb-play').textContent='▶';
+  document.getElementById('rb-play').classList.remove('playing');
+  document.getElementById('rb-play').classList.add('paused');
+}
+
+function replayToggle(){if(replayPlaying)replayPause();else replayPlay();}
+
+// A jump/back/restart while an order is open would leave the order stranded at a price from another time
+function hasOpenOrder(){return !!(position||pendingLimitOrder);}
+function blockJumpIfOrder(){
+  if(!hasOpenOrder())return false;
+  setStatus('⚠ Đang có lệnh — đóng/huỷ lệnh trước khi nhảy mốc thời gian','#f0883e');
+  return true;
+}
+
+function replayRandom(){
+  if(blockJumpIfOrder())return;
+  replayPause();
+  const minIdx=REPLAY_MIN_BARS,maxIdx=baseTicks.length-1;
+  if(maxIdx<=minIdx)return;
+  // Force 1m TF
+  tfMin=1;document.getElementById('tf-sel').value='1';
+  const idx=Math.floor(Math.random()*(maxIdx-minIdx)+minIdx);
+  replayBaseIdx=idx; // no forward snap — exact 1m bar
+  anchorIndex=0;
+  rebuildReplayCandles();
+  updPriceUI(currentPrice);updatePosPanel();updateReplayProgress();draw();
+  setStatus(`🎲 Nhảy đến ${fmtDateTime(baseTicks[replayBaseIdx]?.t||0)}`,'#79c0ff');
+}
+
+function replayMoveToDate(){
+  if(blockJumpIfOrder())return;
+  replayPause();
+  const curDate=baseTicks[replayBaseIdx]?fmtDateInput(baseTicks[replayBaseIdx].t):'';
+  const dataStart=fmtDate(baseTicks[REPLAY_MIN_BARS]?.t||0);
+  const dataEnd=fmtDate(baseTicks[baseTicks.length-1]?.t||0);
+  showModal('Chọn ngày replay',`
+    <div class="m-row"><label>Chọn ngày (${dataStart} → ${dataEnd})</label>
+    <input class="m-inp" id="m-date" type="date" value="${curDate}"/></div>
+  `,[
+    {label:'Đến ngày này',cls:'m-btn-p',fn:()=>{
+      const dVal=document.getElementById('m-date').value;if(!dVal)return;
+      if(blockJumpIfOrder()){closeModal();return;}
+      const targetMs=new Date(dVal+'T00:00:00').getTime(); // local midnight (new Date('YYYY-MM-DD') would be UTC)
+      let idx=baseTicks.findIndex(t=>t.t>=targetMs);
+      if(idx<0)idx=baseTicks.length-1;
+      idx=Math.max(REPLAY_MIN_BARS,idx); // no snap — exact 1m bar
+      // Force 1m TF
+      tfMin=1;document.getElementById('tf-sel').value='1';
+      replayBaseIdx=idx;anchorIndex=0;
+      rebuildReplayCandles();
+      updPriceUI(currentPrice);updatePosPanel();updateReplayProgress();
+      closeModal();draw();
+      setStatus(`📅 Đến ${fmtDateTime(baseTicks[replayBaseIdx]?.t||0)}`,'#79c0ff');
+    }},
+    {label:'Huỷ',cls:'m-btn-g',fn:closeModal}
+  ]);
+}
+
+function replayRestart(){
+  if(blockJumpIfOrder())return;
+  replayPause();
+  tfMin=1;document.getElementById('tf-sel').value='1';
+  replayBaseIdx=Math.min(REPLAY_MIN_BARS,baseTicks.length-1);
+  anchorIndex=0;position=null;pendingLimitOrder=null;limitMode=null;
+  rebuildReplayCandles();
+  updPriceUI(currentPrice);updatePosPanel();updateReplayProgress();
+  document.getElementById('conf-area').style.display='none';
+  draw();setStatus('⏮ Replay về đầu','#79c0ff');
+}
+
+function updateReplayProgress(){
+  if(!baseTicks.length)return;
+  const minIdx=REPLAY_MIN_BARS,maxIdx=baseTicks.length-1;
+  const pct=Math.max(0,Math.min(100,(replayBaseIdx-minIdx)/Math.max(1,maxIdx-minIdx)*100)).toFixed(1);
+  document.getElementById('replay-prog-fill').style.width=pct+'%';
+  document.getElementById('replay-date-lbl').textContent=
+    baseTicks[replayBaseIdx]?fmtDateTime(baseTicks[replayBaseIdx].t):'--';
+}
+
+document.getElementById('replay-prog-wrap').addEventListener('click',e=>{
+  if(!replayMode||!baseTicks.length)return;
+  if(blockJumpIfOrder())return;
+  const rect=e.currentTarget.getBoundingClientRect();
+  const pct=(e.clientX-rect.left)/rect.width;
+  const minIdx=REPLAY_MIN_BARS,maxIdx=baseTicks.length-1;
+  let idx=Math.round(pct*(maxIdx-minIdx)+minIdx);
+  idx=Math.max(minIdx,Math.min(maxIdx,idx)); // no forward snap
+  // Force 1m TF when jumping
+  tfMin=1;document.getElementById('tf-sel').value='1';
+  replayBaseIdx=idx;anchorIndex=0;
+  rebuildReplayCandles();
+  updPriceUI(currentPrice);updatePosPanel();updateReplayProgress();draw();
+});
+
+// ════════════════════════════════════════════════════════════════
+// PAPER TRADING ENGINE
+// ════════════════════════════════════════════════════════════════
+function getQty(){return Math.max(1,parseInt(document.getElementById('qty').value)||1);}
+function getSL(){return parseFloat(document.getElementById('inp-sl').value)||0;}
+function getTP(){return parseFloat(document.getElementById('inp-tp').value)||0;}
+
+function replayNow(){return baseTicks[replayBaseIdx]?.t||Date.now();}
+
+function openMarket(side){
+  if(position||pendingLimitOrder){setStatus('⚠ Đang có lệnh — đóng trước','#f0883e');return;}
+  if(!currentPrice){setStatus('⚠ Chưa có giá','#f85149');return;}
+  if(limitMode)hideLim(); // drop any unfinished Limit/SLTP draft so UI state can't conflict with the new position
+  const price=currentPrice,qty=getQty();
+  const rawSL=getSL(),rawTP=getTP();
+  const sl=rawSL>0?snapPx(rawSL):0, tp=rawTP>0?snapPx(rawTP):0;
+  // SL/TP must be on the correct side of entry, otherwise the trade would be closed instantly on the next bar
+  if(side==='buy'){
+    if(sl>0&&sl>=price){setStatus('⚠ SL phải DƯỚI giá hiện tại (BUY)','#f85149');return;}
+    if(tp>0&&tp<=price){setStatus('⚠ TP phải TRÊN giá hiện tại (BUY)','#f85149');return;}
+  }else{
+    if(sl>0&&sl<=price){setStatus('⚠ SL phải TRÊN giá hiện tại (SELL)','#f85149');return;}
+    if(tp>0&&tp>=price){setStatus('⚠ TP phải DƯỚI giá hiện tại (SELL)','#f85149');return;}
+  }
+  position={side,entry:price,sl,tp,qty,filled:true,openTime:replayNow(),filledTimestamp:replayNow()};
+  setStatus(`✓ ${side==='buy'?'BUY':'SELL'} MKT @ ${price.toFixed(2)} qty:${qty}`,side==='buy'?'#3fb950':'#f85149');
+  updatePosPanel();draw();
+  if(!sl&&!tp){activateMktSLTP();}
+}
+function doMarketBuy(){openMarket('buy');}
+function doMarketSell(){openMarket('sell');}
+
+function showLim(side){
+  if(position||pendingLimitOrder){setStatus('⚠ Đang có lệnh','#f0883e');return;}
+  const cp=currentPrice||1000;const range=(bounds.max-bounds.min)||cp*0.01;
+  dEN=snapPx(cp);
+  dSL=snapPx(side==='buy'?cp-range*0.12:cp+range*0.12);
+  dTP=snapPx(side==='buy'?cp+range*0.2:cp-range*0.2);
+  limitMode=side;
+  document.getElementById('lm-label').textContent=(side==='buy'?'▲ BUY LMT':'▼ SELL LMT')+' — kéo Entry/SL/TP:';
+  document.getElementById('conf-area').style.display='flex';
+  draw();
+}
+function hideLim(){document.getElementById('conf-area').style.display='none';limitMode=null;draw();}
+
+function confirmLimitOrder(){
+  const side=limitMode;
+  if(!side||['mktSLTP','editSLTP','cancelLmt'].includes(side))return;
+  if(position||pendingLimitOrder){hideLim();return;} // an order appeared meanwhile (e.g. via MKT) → drop the stale draft
+  // A Limit must rest on the passive side of the market, else it would "fill" at a price better than reality
+  if(side==='buy'&&dEN>currentPrice){setStatus('⚠ BUY LMT: Entry phải ≤ giá hiện tại','#f85149');return;}
+  if(side==='sell'&&dEN<currentPrice){setStatus('⚠ SELL LMT: Entry phải ≥ giá hiện tại','#f85149');return;}
+  // SL must be on the correct side of entry
+  if(side==='buy'&&dSL>=dEN){setStatus('⚠ SL phải DƯỚI Entry (BUY)','#f85149');return;}
+  if(side==='sell'&&dSL<=dEN){setStatus('⚠ SL phải TRÊN Entry (SELL)','#f85149');return;}
+  // TP must be on the correct side (optional — only validate if TP is non-zero)
+  if(dTP>0&&side==='buy'&&dTP<=dEN){setStatus('⚠ TP phải TRÊN Entry (BUY)','#f85149');return;}
+  if(dTP>0&&side==='sell'&&dTP>=dEN){setStatus('⚠ TP phải DƯỚI Entry (SELL)','#f85149');return;}
+  pendingLimitOrder={side,entry:dEN,sl:dSL,tp:dTP>0?dTP:0,qty:getQty()};
+  limitMode=null;document.getElementById('conf-area').style.display='none';
+  setStatus(`✓ LMT ${side.toUpperCase()} @ ${dEN.toFixed(2)} chờ kích hoạt...`,'#f0883e');
+  draw();
+}
+
+function cancelPendingLimit(){
+  pendingLimitOrder=null;limitMode=null;
+  document.getElementById('conf-area').style.display='none';
+  setStatus('Đã huỷ lệnh chờ','#8b949e');draw();
+}
+
+function activateCancelLmt(){
+  if(pendingLimitOrder){
+    document.getElementById('lm-label').textContent=`Huỷ ${pendingLimitOrder.side.toUpperCase()} LMT @ ${pendingLimitOrder.entry.toFixed(2)}?`;
+    limitMode='cancelLmt';document.getElementById('conf-area').style.display='flex';draw();
+    return;
+  }
+  if(position&&!position.filled){
+    document.getElementById('lm-label').textContent=`Huỷ LMT ${position.side.toUpperCase()} @ ${position.entry.toFixed(2)}?`;
+    limitMode='cancelLmt';document.getElementById('conf-area').style.display='flex';draw();
+  }
+}
+
+function activateMktSLTP(){
+  if(!position)return;
+  const range=(bounds.max-bounds.min)||currentPrice*0.01;
+  dSL=snapPx(position.side==='buy'?position.entry-range*0.1:position.entry+range*0.1);
+  dTP=snapPx(position.side==='buy'?position.entry+range*0.18:position.entry-range*0.18);
+  if(position.sl>0)dSL=position.sl;
+  if(position.tp>0)dTP=position.tp;
+  dEN=position.entry;limitMode='mktSLTP';
+  document.getElementById('lm-label').textContent='Kéo SL/TP → Confirm:';
+  document.getElementById('conf-area').style.display='flex';draw();
+}
+
+function activateEditSLTP(){
+  if(!position)return;
+  dSL=position.sl;dTP=position.tp;dEN=position.entry;limitMode='editSLTP';
+  document.getElementById('lm-label').textContent='Sửa SL/TP:';
+  document.getElementById('conf-area').style.display='flex';draw();
+}
+
+function doClose(){
+  if(!position||!position.filled||_closeLock)return;
+  _closeLock=true;
+  closePosition(currentPrice,'manual');
+  _closeLock=false;
+}
+
+function calcTradePnl(p, closePrice, acc, reason){
+  const sym=symbols.find(s=>s.id===activeSymId);
+  const mode=acc?.pnlMode||'exact';
+
+  const slDist=p.sl>0?Math.abs(p.entry-p.sl):0;
+  const tpDist=p.tp>0?Math.abs(p.tp-p.entry):0;
+  const actualDist=Math.abs(closePrice-p.entry);
+  const rr=slDist>0?actualDist/slDist:0;
+
+  let pnl=0;
+  if(mode==='equal_risk'){
+    const R=acc?.riskPerTrade||100;
+    if(reason==='sl'){
+      pnl=-R;
+    }else if(reason==='tp'){
+      const n=slDist>0&&tpDist>0?tpDist/slDist:1;
+      pnl=n*R;
+    }else{
+      // Manual close — use actual price direction
+      const isWin=(p.side==='buy')?(closePrice>p.entry):(closePrice<p.entry);
+      if(!isWin){pnl=-R;}
+      else{const n=slDist>0?actualDist/slDist:1;pnl=n*R;}
+    }
+  }else{
+    // Exactly accurate: PnL = (số pip lãi/lỗ) × (tiền lãi/lỗ của 1 pip) × qty
+    // pip = đơn vị thập phân nhỏ nhất của giá (VN30F 1942.5 → 0.1 ; XAU 1942.55 → 0.01)
+    const pipVal=sym?.pipValue||sym?.pointValue||1;
+    const dir=p.side==='buy'?1:-1;
+    const pips=Math.round((closePrice-p.entry)/getPipSize()); // signed: + khi giá đi theo hướng lệnh (buy: lên)
+    pnl=dir*pips*p.qty*pipVal;
+  }
+
+  return{pnl,rr};
+}
+
+function closePosition(closePrice,reason,closeTime){
+  if(!position)return;
+  const p=position;
+  const acc=accounts.find(a=>a.id===activeAccId);
+  const{pnl,rr}=calcTradePnl(p,closePrice,acc,reason);
+
+  const trade={
+    id:uid(),side:p.side,entry:p.entry,close:closePrice,
+    sl:p.sl,tp:p.tp,qty:p.qty,pnl,rr,reason,
+    pnlMode:acc?.pnlMode||'exact',
+    openTime:p.openTime,closeTime:closeTime||replayNow(),
+    win:pnl>0
+  };
+
+  if(acc){acc.trades.push(trade);acc.balance+=pnl;saveAccounts(accounts);updateAccBadge();}
+
+  // Clear state
+  position=null;pendingLimitOrder=null;limitMode=null;
+  document.getElementById('conf-area').style.display='none';
+
+  // ── Show exact fill price (SL/TP) in topbar, not the bar's OHLC close ──
+  currentPrice=closePrice;
+  updPriceUI(closePrice);
+
+  const col=pnl>0?'#3fb950':'#f85149';
+  const closeLabel=reason==='sl'?`🛑 SL@${closePrice.toFixed(2)}`:reason==='tp'?`🎯 TP@${closePrice.toFixed(2)}`:`✕ Close@${closePrice.toFixed(2)}`;
+  const pnlStr=(pnl>=0?'+':'')+pnl.toFixed(2);
+  const rrStr=rr>0?` RR=${rr.toFixed(2)}`:'';
+  setStatus(`${closeLabel}: ${pnlStr}${rrStr} (${p.side.toUpperCase()} ${p.qty}lot)`,col);
+  updatePosPanel();
+  renderAccList();
+  updateStatsDash();
+  draw();
+}
+
+function checkHitsReplay(c){
+  // Check pending limit order trigger
+  if(pendingLimitOrder&&!position){
+    const{side,entry,sl,tp,qty}=pendingLimitOrder;
+    const triggered=(side==='buy'&&c.l<=entry)||(side==='sell'&&c.h>=entry);
+    if(triggered){
+      position={side,entry,sl,tp,qty,filled:true,openTime:c.t,filledTimestamp:c.t};
+      pendingLimitOrder=null;limitMode=null;
+      document.getElementById('conf-area').style.display='none'; // a "Huỷ LMT?" prompt may still be open
+      setStatus(`✓ LMT ${side.toUpperCase()} khớp @ ${entry.toFixed(2)}`,'#3fb950');
+      updatePosPanel();
+      // On the fill bar we cannot know whether price touched TP before or after the fill
+      // → be conservative: only SL can close on this bar, TP is evaluated from the next bar on.
+      const{sl:s2}=position;
+      if(side==='buy'&&s2>0&&c.l<=s2){closePosition(s2,'sl',c.t);}
+      else if(side==='sell'&&s2>0&&c.h>=s2){closePosition(s2,'sl',c.t);}
+      return;
+    }
+  }
+  // Check SL/TP hit on active position
+  if(position&&position.filled){
+    const{side,sl,tp}=position;
+    if(side==='buy'){
+      if(sl>0&&c.l<=sl){closePosition(sl,'sl',c.t);return;}
+      if(tp>0&&c.h>=tp){closePosition(tp,'tp',c.t);return;}
+    }else{
+      if(sl>0&&c.h>=sl){closePosition(sl,'sl',c.t);return;}
+      if(tp>0&&c.l<=tp){closePosition(tp,'tp',c.t);return;}
+    }
+  }
+}
+
+function updatePosPanel(){
+  const panel=document.getElementById('pos-panel');
+  if(!position||!position.filled){panel.classList.remove('show');return;}
+  panel.classList.add('show');
+  const p=position;
+  const badge=document.getElementById('pp-badge');
+  badge.textContent=(p.side==='buy'?'LONG':'SHORT')+' '+p.qty+'lot';
+  badge.className='pp-badge '+(p.side==='buy'?'long':'short');
+  document.getElementById('pp-entry').textContent=p.entry.toFixed(2);
+  document.getElementById('pp-cur').textContent=currentPrice.toFixed(2);
+  document.getElementById('pp-sltp').textContent=`${p.sl>0?p.sl.toFixed(2):'--'} / ${p.tp>0?p.tp.toFixed(2):'--'}`;
+  const acc=accounts.find(a=>a.id===activeAccId);
+  const{pnl}=calcTradePnl(p,currentPrice,acc,null);
+  const pnlEl=document.getElementById('pp-pnl');
+  pnlEl.textContent='PnL: '+(pnl>=0?'+':'')+pnl.toFixed(2);
+  pnlEl.className='pp-pnl '+(pnl>0?'pos':pnl<0?'neg':'zero');
+}
+
+// ════════════════════════════════════════════════════════════════
+// CONFIRM BUTTON LOGIC
+// ════════════════════════════════════════════════════════════════
+document.getElementById('btn-conf').addEventListener('click',()=>{
+  if(limitMode==='cancelLmt'){
+    if(pendingLimitOrder)cancelPendingLimit();
+    else{ // order already filled meanwhile → never delete a live position here, just close the prompt
+      limitMode=null;document.getElementById('conf-area').style.display='none';draw();
+    }
+    return;
+  }
+  if(limitMode==='mktSLTP'||limitMode==='editSLTP'){
+    if(position){
+      const side=position.side;
+      // Validate SL/TP are on correct side before applying
+      if(dSL>0){
+        if(side==='buy'&&dSL>=position.entry){setStatus('⚠ SL phải DƯỚI Entry (BUY)','#f85149');return;}
+        if(side==='sell'&&dSL<=position.entry){setStatus('⚠ SL phải TRÊN Entry (SELL)','#f85149');return;}
+        position.sl=dSL;
+      }
+      if(dTP>0){
+        if(side==='buy'&&dTP<=position.entry){setStatus('⚠ TP phải TRÊN Entry (BUY)','#f85149');return;}
+        if(side==='sell'&&dTP>=position.entry){setStatus('⚠ TP phải DƯỚI Entry (SELL)','#f85149');return;}
+        position.tp=dTP;
+      }
+    }
+    limitMode=null;document.getElementById('conf-area').style.display='none';updatePosPanel();draw();
+    setStatus('✓ SL/TP đã cập nhật','#3fb950');return;
+  }
+  if(limitMode==='buy'||limitMode==='sell'){confirmLimitOrder();return;}
+});
+document.getElementById('btn-canc').addEventListener('click',()=>{hideLim();});
+
+// ════════════════════════════════════════════════════════════════
+// TOOLBAR BUTTONS
+// ════════════════════════════════════════════════════════════════
+document.getElementById('btn-start').addEventListener('click',startReplay);
+document.getElementById('btn-buy-mkt').addEventListener('click',doMarketBuy);
+document.getElementById('btn-sell-mkt').addEventListener('click',doMarketSell);
+document.getElementById('btn-buy-lmt').addEventListener('click',()=>showLim('buy'));
+document.getElementById('btn-sell-lmt').addEventListener('click',()=>showLim('sell'));
+document.getElementById('btn-cancel-lmt').addEventListener('click',()=>{cancelPendingLimit();});
+document.getElementById('btn-close-pos').addEventListener('click',doClose);
+
+// ════════════════════════════════════════════════════════════════
+// REPLAY BAR BUTTONS
+// ════════════════════════════════════════════════════════════════
+document.getElementById('rb-restart').addEventListener('click',replayRestart);
+document.getElementById('rb-back').addEventListener('click',()=>{replayPause();replayBackOne();});
+document.getElementById('rb-play').addEventListener('click',replayToggle);
+document.getElementById('rb-fwd').addEventListener('click',()=>{replayPause();replayAdvanceOne();});
+document.getElementById('rb-random').addEventListener('click',replayRandom);
+document.getElementById('rb-date').addEventListener('click',replayMoveToDate);
+document.getElementById('rb-exit').addEventListener('click',()=>{if(confirm('Thoát replay? Lệnh đang mở sẽ bị xoá.'))exitReplay();});
+document.getElementById('replay-speed').addEventListener('change',()=>{if(replayPlaying){replayPause();replayPlay();}});
+
+// ════════════════════════════════════════════════════════════════
+// KEYBOARD SHORTCUTS
+// ════════════════════════════════════════════════════════════════
+document.addEventListener('keydown',e=>{
+  // Không kích hoạt hotkey khi người dùng đang nhập liệu hoặc chọn option.
+  const target=e.target;
+  const tag=target?.tagName?.toLowerCase();
+  if(target?.isContentEditable || ['input','textarea','select'].includes(tag))return;
+  if(e.ctrlKey||e.altKey||e.metaKey)return;
+
+  const key=e.key.toLowerCase();
+  const shortcuts={
+    ' ': 'rb-play', // Space: Play / Pause replay
+    'c': 'btn-conf', // Confirm SL/TP hoặc lệnh Limit
+    'b': 'btn-buy-mkt',
+    's': 'btn-sell-mkt',
+    'q': 'rb-random'
+  };
+  const buttonId=shortcuts[key];
+  if(!buttonId)return;
+
+  // Space phải preventDefault để không cuộn trang.
+  if(key===' ')e.preventDefault();
+
+  const button=document.getElementById(buttonId);
+  if(button && !button.disabled && button.getClientRects().length){
+    button.click();
+  }
+});
+
+// ════════════════════════════════════════════════════════════════
+// PRICE UI & TOPBAR
+// ════════════════════════════════════════════════════════════════
+function updPriceUI(p){
+  if(!p||isNaN(p))return;
+  document.getElementById('cur-price').textContent=p.toFixed(2);
+  if(candles.length>1){
+    const ref=candles[replayMode?Math.max(0,replayIndex-1):candles.length-2]?.c||p;
+    if(!ref)return;
+    const chg=p-ref,pct=(chg/ref*100).toFixed(2),col=chg>=0?'#3fb950':'#f85149';
+    document.getElementById('cur-price').style.color=col;
+    document.getElementById('cur-change').textContent=(chg>=0?'+':'')+chg.toFixed(2)+'('+(chg>=0?'+':'')+pct+'%)';
+    document.getElementById('cur-change').style.color=col;
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+// NAV & SCREEN SWITCHING
+// ════════════════════════════════════════════════════════════════
+function switchSc(sc){
+  document.querySelectorAll('.nav-tab').forEach(t=>t.classList.toggle('active',t.dataset.sc===sc));
+  document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id==='screen-'+sc));
+  if(sc==='chart')setTimeout(resize,50);
+  if(sc==='symbols')renderSymList();
+  if(sc==='accounts')renderAccList();
+}
+document.querySelectorAll('.nav-tab').forEach(t=>t.addEventListener('click',()=>switchSc(t.dataset.sc)));
+
+// Timeframe change
+document.getElementById('tf-sel').addEventListener('change',e=>{
+  tfMin=parseInt(e.target.value);
+  // Only drop the unfinished DRAFT. A confirmed pending Limit order must survive a timeframe change.
+  limitMode=null;
+  document.getElementById('conf-area').style.display='none';
+  if(replayMode){
+    // Rebuild with same replayBaseIdx (no forward snap) — patchCurrentCandle handles partial candle
+    rebuildReplayCandles();
+    anchorIndex=0;
+    updPriceUI(currentPrice);updateReplayProgress();
+  }else{
+    rebuildFromBase();
+    anchorIndex=0;
+  }
+  draw();
+});
+
+// Symbol select
+document.getElementById('sym-sel').addEventListener('change',e=>{
+  if(replayMode&&hasOpenOrder()&&!confirm('Đổi symbol sẽ thoát replay và xoá lệnh đang mở. Tiếp tục?')){
+    rebuildSymSel(); // put the dropdown back on the current symbol
+    return;
+  }
+  activeSymId=e.target.value||null;LS.set('bt_sym_id',activeSymId);
+  loadActiveSymbol(); // exits replay itself if needed
+});
+
+// Account badge click → switch to accounts tab
+document.getElementById('acct-badge').addEventListener('click',()=>switchSc('accounts'));
+
+// ════════════════════════════════════════════════════════════════
+// RESIZE
+// ════════════════════════════════════════════════════════════════
+// ── Chart overlay buttons ─────────────────────────────────────
+function resetView(){
+  // Snap to latest data, leave right padding, auto-scale vertically
+  anchorIndex=-12;
+  yMan=false;
+  draw();
+}
+
+document.getElementById('btn-reset-view').addEventListener('click',resetView);
+
+document.getElementById('btn-auto-scale').addEventListener('click',function(){
+  yMan=!yMan;
+  this.classList.toggle('manual',yMan);
+  this.title=yMan?'Auto-scale OFF (click để bật lại)':'Auto-scale ON (click để khoá trục Y)';
+  if(!yMan){draw();}
+});
+
+// Show/hide reset-view button based on scroll distance from latest
+function updateChartBtnState(){
+  const btn=document.getElementById('btn-reset-view');
+  const abtn=document.getElementById('btn-auto-scale');
+  if(!btn||!abtn)return;
+  const isAtLatest=anchorIndex>=-16&&anchorIndex<=0;
+  btn.style.opacity=isAtLatest?'0.45':'1';
+  btn.style.borderColor=isAtLatest?'#30363d':'#79c0ff';
+  btn.style.color=isAtLatest?'#8b949e':'#79c0ff';
+  // Sync auto-scale button visual
+  abtn.classList.toggle('manual',yMan);
+}
+
+window.addEventListener('resize',resize);
+new ResizeObserver(()=>resize()).observe(document.getElementById('chart-wrap'));
+
+// ════════════════════════════════════════════════════════════════
+// STARTUP
+// ════════════════════════════════════════════════════════════════
+async function startup(){
+  try{
+    symbols=await loadSymbolsPersistent();
+  }catch(err){
+    console.error('IndexedDB load failed:',err);
+    symbols=loadSymbols();
+    setStatus('⚠ Không mở được IndexedDB; đang dùng dữ liệu LocalStorage cũ nếu có. '+(err?.message||''),'#f85149');
+  }
+  accounts=loadAccounts();
+  activeSymId=LS.get('bt_sym_id')||symbols[0]?.id||null;
+  activeAccId=LS.get('bt_acc_id')||accounts[0]?.id||null;
+
+  rebuildSymSel();updateAccBadge();renderSymList();renderAccList();updateStatsDash();
+
+  // Load active symbol data
+  loadActiveSymbol();
+
+  // Check if we have no data at all and show helper
+  if(!symbols.length){
+    if(!('indexedDB' in window))setStatus('Trình duyệt không hỗ trợ IndexedDB. Hãy dùng Chrome/Edge phiên bản mới.','#f85149');
+    else setStatus('Vào tab 📁 Symbols để thêm symbol và import CSV','#f0883e');
+  }else if(!candles.length){
+    const sym=symbols.find(s=>s.id===activeSymId);
+    if(sym&&!sym.ticks.length)setStatus(`Symbol ${esc(sym.name)} chưa có data — import CSV`,'#f0883e');
+  }
+
+  hideLoad();
+  setTimeout(resize,100);
+}
+
+startup();
+
+// PWA: cache the app shell for offline use after the first successful visit.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./service-worker.js', { scope: './' })
+      .then(reg => {
+        reg.update().catch(()=>{});
+        if (navigator.serviceWorker.controller) setStatus('✓ App đã sẵn sàng chạy offline','#3fb950');
+        else navigator.serviceWorker.addEventListener('controllerchange', () => setStatus('✓ App đã sẵn sàng chạy offline','#3fb950'), { once:true });
+      })
+      .catch(err => console.warn('PWA service worker registration failed:', err));
+  });
+}
+</script>
+</body>
+</html>
