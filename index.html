@@ -309,10 +309,11 @@ const LS={
 };
 function loadSymbols(){return LS.get('bt_symbols')||[];}
 
-// Symbol price history is stored in IndexedDB (much larger quota than LocalStorage).
-// LocalStorage remains in use for small settings and accounts.
+// Symbol price history is stored in IndexedDB in chunks to avoid iOS WebKit
+// single-record structured-clone memory spikes on multi-million-bar datasets.
 const SYMBOL_DB_NAME='paperTradingData';
 const SYMBOL_DB_VERSION=1;
+const SYMBOL_CHUNK_SIZE=150000; // 150k bars per IDB record (~7MB binary/array)
 let _symbolDbPromise=null;
 let _symbolsSaveQueue=Promise.resolve();
 
@@ -333,26 +334,133 @@ function openSymbolDB(){
   return _symbolDbPromise;
 }
 
+function idbGet(store,key){
+  return new Promise((resolve,reject)=>{
+    const req=store.get(key);
+    req.onsuccess=()=>resolve(req.result?req.result.value:null);
+    req.onerror=()=>reject(req.error||new Error('Không đọc được dữ liệu'));
+  });
+}
+
+function idbPut(db,key,value){
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('app','readwrite');
+    tx.objectStore('app').put({key,value});
+    tx.oncomplete=()=>resolve(true);
+    tx.onerror=()=>reject(tx.error||new Error('Không ghi được dữ liệu'));
+    tx.onabort=()=>reject(tx.error||new Error('Giao dịch lưu dữ liệu bị huỷ'));
+  });
+}
+
+function idbDeleteKeys(db,keys){
+  if(!keys.length)return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('app','readwrite');
+    const store=tx.objectStore('app');
+    keys.forEach(k=>store.delete(k));
+    tx.oncomplete=()=>resolve();
+    tx.onerror=()=>reject(tx.error||new Error('Không xoá được chunk cũ'));
+  });
+}
+
 async function readSymbolsFromDB(){
   const db=await openSymbolDB();
-  return new Promise((resolve,reject)=>{
+  const meta=await new Promise((resolve,reject)=>{
     const tx=db.transaction('app','readonly');
     const req=tx.objectStore('app').get('symbols');
     req.onsuccess=()=>resolve(Array.isArray(req.result?.value)?req.result.value:null);
     req.onerror=()=>reject(req.error||new Error('Không đọc được dữ liệu'));
     tx.onabort=()=>reject(tx.error||new Error('Không đọc được dữ liệu'));
   });
+  if(!meta)return null;
+
+  // Hydrate chunked symbols sequentially so memory stays flat on iOS
+  for(const sym of meta){
+    if(sym&&typeof sym._chunkCount==='number'&&sym._chunkCount>0){
+      const merged=[];
+      for(let c=0;c<sym._chunkCount;c++){
+        const tx=db.transaction('app','readonly');
+        const chunk=await idbGet(tx.objectStore('app'),`sym_chunk:${sym.id}:${c}`);
+        if(Array.isArray(chunk)){
+          for(let i=0;i<chunk.length;i++)merged.push(chunk[i]);
+        }
+      }
+      sym.ticks=merged;
+    }else if(!Array.isArray(sym.ticks)){
+      sym.ticks=[];
+    }
+  }
+  return meta;
+}
+
+async function writeSymbolChunksToDB(sym,onProgress){
+  const db=await openSymbolDB();
+  const ticks=sym.ticks||[];
+  const total=ticks.length;
+  const newChunkCount=total?Math.ceil(total/SYMBOL_CHUNK_SIZE):0;
+  const oldChunkCount=typeof sym._chunkCount==='number'?sym._chunkCount:0;
+
+  // Write each chunk in its own small transaction so iOS WebKit releases structured-clone buffers between chunks
+  for(let c=0;c<newChunkCount;c++){
+    const start=c*SYMBOL_CHUNK_SIZE;
+    const end=Math.min(start+SYMBOL_CHUNK_SIZE,total);
+    const slice=ticks.slice(start,end);
+    await idbPut(db,`sym_chunk:${sym.id}:${c}`,slice);
+    if(onProgress){
+      onProgress(Math.round(((c+1)/newChunkCount)*100),c+1,newChunkCount);
+      await new Promise(r=>setTimeout(r,0));
+    }
+  }
+
+  // Clean up trailing chunks if new dataset is smaller than previous
+  if(oldChunkCount>newChunkCount){
+    const stale=[];
+    for(let c=newChunkCount;c<oldChunkCount;c++)stale.push(`sym_chunk:${sym.id}:${c}`);
+    await idbDeleteKeys(db,stale);
+  }
+
+  sym._chunkCount=newChunkCount;
+  sym._barCount=total;
+  await writeSymbolsMetadataToDB(symbols);
+}
+
+async function deleteSymbolChunksFromDB(sym){
+  if(!sym)return;
+  const db=await openSymbolDB();
+  const count=typeof sym._chunkCount==='number'?sym._chunkCount:0;
+  if(count>0){
+    const keys=[];
+    for(let c=0;c<count;c++)keys.push(`sym_chunk:${sym.id}:${c}`);
+    await idbDeleteKeys(db,keys);
+  }
+}
+
+async function writeSymbolsMetadataToDB(list){
+  const db=await openSymbolDB();
+  const slim=list.map(s=>({
+    id:s.id,
+    name:s.name,
+    desc:s.desc,
+    pipValue:s.pipValue,
+    pointValue:s.pointValue,
+    _chunkCount:typeof s._chunkCount==='number'?s._chunkCount:0,
+    _barCount:Array.isArray(s.ticks)?s.ticks.length:(s._barCount||0),
+    // Keep inline ticks only if never chunked yet (legacy compatibility)
+    ticks:(typeof s._chunkCount==='number'&&s._chunkCount>0)?[]:(Array.isArray(s.ticks)?s.ticks:[])
+  }));
+  await idbPut(db,'symbols',slim);
+  return true;
 }
 
 async function writeSymbolsToDB(list){
-  const db=await openSymbolDB();
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction('app','readwrite');
-    tx.objectStore('app').put({key:'symbols',value:list});
-    tx.oncomplete=()=>resolve(true);
-    tx.onerror=()=>reject(tx.error||new Error('Không ghi được dữ liệu'));
-    tx.onabort=()=>reject(tx.error||new Error('Giao dịch lưu dữ liệu bị huỷ'));
-  });
+  // Ensure any symbol with inline ticks gets migrated to chunks cleanly
+  for(const sym of list){
+    if(Array.isArray(sym.ticks)&&sym.ticks.length>0&&!(typeof sym._chunkCount==='number'&&sym._chunkCount>0)){
+      await writeSymbolChunksToDB(sym);
+    }
+  }
+  await writeSymbolsMetadataToDB(list);
+  return true;
 }
 
 async function loadSymbolsPersistent(){
@@ -370,7 +478,7 @@ async function loadSymbolsPersistent(){
 function saveSymbols(s,silent){
   // Serialize writes so rapid edits/imports cannot overwrite one another out of order.
   const snapshot=s;
-  _symbolsSaveQueue=_symbolsSaveQueue.catch(()=>{}).then(()=>writeSymbolsToDB(snapshot));
+  _symbolsSaveQueue=_symbolsSaveQueue.catch(()=>{}).then(()=>writeSymbolsMetadataToDB(snapshot));
   return _symbolsSaveQueue.catch(err=>{
     if(!silent){alert('Không lưu được dữ liệu IndexedDB: '+(err?.message||err));return false;}
     throw err;
@@ -454,20 +562,12 @@ function getPipSize(){return _pipInfo().size;}
 function snapPx(p){const{size,dec}=_pipInfo();return +(Math.round(p/size)*size).toFixed(dec);}
 
 // ════════════════════════════════════════════════════════════════
-// CSV PARSER  (supports header & no-header, multiple date formats)
+// CSV PARSER  (streaming, low-RAM for multi-million-row CSV on iOS)
 // ════════════════════════════════════════════════════════════════
-function parseCSV(text){
-  text=String(text||'').replace(/^\uFEFF/,''); // strip UTF-8 BOM (breaks layout detection otherwise)
-  const lines=text.trim().split(/\r?\n/);
-  if(!lines.length)return[];
-
-  // Detect separator (tab or comma)
-  const sep=lines[0].includes('\t')?'\t':',';
-
-  // --- Detect whether first line is a header row ---
+function createLineParser(sep, headerLine){
   const HEADER_KEYWORDS=['time','date','open','high','low','close','volume','vol',
     'datetime','timestamp','tickvol','<date>','<open>','<close>'];
-  const firstFields=lines[0].split(sep).map(s=>s.trim().toLowerCase().replace(/[<>]/g,''));
+  const firstFields=headerLine.split(sep).map(s=>s.trim().toLowerCase().replace(/[<>]/g,''));
   const hasHeader=firstFields.some(f=>HEADER_KEYWORDS.includes(f));
 
   const fi=(...names)=>{
@@ -476,84 +576,191 @@ function parseCSV(text){
     return -1;
   };
 
-  // Column indices from header (if present) — date BEFORE time to avoid misassignment
   let tIdx=fi('date','<date>','datetime','timestamp','time');
   let t2Idx=fi('time','<time>');
-  if(t2Idx===tIdx)t2Idx=-1; // don't use same col twice
+  if(t2Idx===tIdx)t2Idx=-1;
   let oIdx=fi('open','<open>');
   let hIdx=fi('high','<high>');
   let lIdx=fi('low','<low>');
   let cIdx=fi('close','<close>');
   let vIdx=fi('volume','<tickvol>','<vol>','tickvol','vol');
 
-  // --- Auto-detect column layout from first data line if no header ---
   if(!hasHeader){
-    const sample=lines[0].split(sep).map(s=>s.trim());
+    const sample=headerLine.split(sep).map(s=>s.trim());
     const isDateStr =s=>/^\d{4}[.\-\/]\d{1,2}[.\-\/]\d{1,2}$/.test(s);
     const isTimeStr =s=>/^\d{1,2}:\d{2}(:\d{2})?$/.test(s);
     const isEpoch   =s=>/^\d{10,13}$/.test(s);
 
-    if(isEpoch(sample[0])){
-      // Unix timestamp, OHLCV at 1-5
-      tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;
-    }else if(isDateStr(sample[0])&&sample.length>1&&isTimeStr(sample[1])){
-      // YYYY.MM.DD , HH:MM:SS , O, H, L, C, V  (MT4/MT5 without header)
-      tIdx=0;t2Idx=1;oIdx=2;hIdx=3;lIdx=4;cIdx=5;vIdx=6;
-    }else if(isDateStr(sample[0])){
-      // YYYY-MM-DD , O, H, L, C, V
-      tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;
-    }else{
-      // Fallback positional
-      tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;
-    }
+    if(isEpoch(sample[0])){tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;}
+    else if(isDateStr(sample[0])&&sample.length>1&&isTimeStr(sample[1])){tIdx=0;t2Idx=1;oIdx=2;hIdx=3;lIdx=4;cIdx=5;vIdx=6;}
+    else if(isDateStr(sample[0])){tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;}
+    else{tIdx=0;t2Idx=-1;oIdx=1;hIdx=2;lIdx=3;cIdx=4;vIdx=5;}
   }
 
-  // --- Date parser ---
   function parseDate(ds,ts){
     ds=(ds||'').trim();ts=(ts||'').trim();
     if(!ds)return NaN;
-    // Unix epoch (seconds)
-    if(/^\d{10}$/.test(ds))return parseInt(ds)*1000;
-    // Unix epoch (ms)
-    if(/^\d{13}$/.test(ds))return parseInt(ds);
-    // YYYY.MM.DD or YYYY-MM-DD or YYYY/MM/DD  (+optional time)
+    if(/^\d{10}$/.test(ds))return parseInt(ds,10)*1000;
+    if(/^\d{13}$/.test(ds))return parseInt(ds,10);
+    // Fast numeric parse for YYYY.MM.DD / YYYY-MM-DD / YYYY/MM/DD (avoids slow Date(string) parsing across millions of rows)
     let m=ds.match(/^(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})$/);
     if(m){
-      const iso=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')} ${ts||'00:00:00'}`;
-      const d=new Date(iso);if(!isNaN(d.getTime()))return d.getTime();
+      let hh=0,mm=0,ss=0;
+      if(ts){
+        const tm=ts.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+        if(tm){hh=parseInt(tm[1],10);mm=parseInt(tm[2],10);ss=tm[3]?parseInt(tm[3],10):0;}
+      }
+      const d=new Date(parseInt(m[1],10),parseInt(m[2],10)-1,parseInt(m[3],10),hh,mm,ss);
+      const t=d.getTime();
+      if(!isNaN(t))return t;
     }
-    // DD/MM/YYYY or DD.MM.YYYY
     m=ds.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/);
     if(m){
-      const iso=`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')} ${ts||'00:00:00'}`;
-      const d=new Date(iso);if(!isNaN(d.getTime()))return d.getTime();
+      let hh=0,mm=0,ss=0;
+      if(ts){
+        const tm=ts.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+        if(tm){hh=parseInt(tm[1],10);mm=parseInt(tm[2],10);ss=tm[3]?parseInt(tm[3],10):0;}
+      }
+      const d=new Date(parseInt(m[3],10),parseInt(m[2],10)-1,parseInt(m[1],10),hh,mm,ss);
+      const t=d.getTime();
+      if(!isNaN(t))return t;
     }
-    // Already full ISO string (e.g. "2024-01-15 09:00:00")
-    const d=new Date(ds+(ts?' '+ts:''));if(!isNaN(d.getTime()))return d.getTime();
-    return NaN;
+    const d=new Date(ds+(ts?' '+ts:''));
+    return isNaN(d.getTime())?NaN:d.getTime();
   }
 
+  return {
+    hasHeader,
+    parseLine(line){
+      if(!line)return null;
+      const f=line.split(sep);
+      if(f.length<4)return null;
+      const dateStr=(f[tIdx>=0?tIdx:0]||'').trim();
+      const timeStr=t2Idx>=0?(f[t2Idx]||'').trim():'';
+      const t=parseDate(dateStr,timeStr);
+      if(!t||isNaN(t))return null;
+      const o=parseFloat(f[oIdx>=0?oIdx:1]);
+      const h=parseFloat(f[hIdx>=0?hIdx:2]);
+      const l=parseFloat(f[lIdx>=0?lIdx:3]);
+      const c=parseFloat(f[cIdx>=0?cIdx:4]);
+      const v=parseFloat(f[vIdx>=0&&vIdx<f.length?vIdx:5])||0;
+      if(isNaN(o)||isNaN(h)||isNaN(l)||isNaN(c)||h<l||o<=0)return null;
+      return [t,o,h,l,c,v];
+    }
+  };
+}
+
+function finalizeTicks(ticks, isSorted, maxBars){
+  if(!ticks.length)return[];
+  if(!isSorted)ticks.sort((a,b)=>a[0]-b[0]);
+  // In-place deduplication (zero extra array allocation)
+  let write=1;
+  for(let read=1;read<ticks.length;read++){
+    if(ticks[read][0]!==ticks[write-1][0]){
+      ticks[write++]=ticks[read];
+    }
+  }
+  ticks.length=write;
+  if(maxBars>0&&ticks.length>maxBars){
+    return ticks.slice(ticks.length-maxBars);
+  }
+  return ticks;
+}
+
+function parseCSV(text){
+  text=String(text||'').replace(/^\uFEFF/,'');
+  const lines=text.split(/\r?\n/);
+  const firstNonEmpty=lines.find(l=>l.trim().length>0);
+  if(!firstNonEmpty)return[];
+  const sep=firstNonEmpty.includes('\t')?'\t':',';
+  const parser=createLineParser(sep,firstNonEmpty);
   const ticks=[];
-  const seen=new Set();
-  const startLine=hasHeader?1:0;
-
-  for(let i=startLine;i<lines.length;i++){
-    const f=lines[i].split(sep).map(s=>s.trim());
-    if(f.length<4)continue;
-    const dateStr=f[tIdx>=0?tIdx:0];
-    const timeStr=t2Idx>=0?f[t2Idx]:'';
-    const t=parseDate(dateStr,timeStr);
-    if(!t||isNaN(t)||seen.has(t))continue;
-    const o=parseFloat(f[oIdx>=0?oIdx:1]);
-    const h=parseFloat(f[hIdx>=0?hIdx:2]);
-    const l=parseFloat(f[lIdx>=0?lIdx:3]);
-    const c=parseFloat(f[cIdx>=0?cIdx:4]);
-    const v=parseFloat(f[vIdx>=0&&vIdx<f.length?vIdx:5])||0;
-    if(isNaN(o)||isNaN(h)||isNaN(l)||isNaN(c)||h<l||o<=0)continue;
-    seen.add(t);
-    ticks.push([t,o,h,l,c,v]);
+  let skippedHeader=false,isSorted=true,lastT=-Infinity;
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i];
+    if(!line||!line.trim())continue;
+    if(!skippedHeader&&parser.hasHeader){skippedHeader=true;continue;}
+    const row=parser.parseLine(line);
+    if(!row)continue;
+    if(row[0]<lastT)isSorted=false;
+    lastT=row[0];
+    ticks.push(row);
   }
-  return ticks.sort((a,b)=>a[0]-b[0]);
+  return finalizeTicks(ticks,isSorted,0);
+}
+
+async function parseCSVFileStream(file, maxBars, onProgress){
+  const decoder=new TextDecoder('utf-8');
+  let buffer='';
+  let parser=null;
+  let firstLineSample='';
+  let skippedHeader=false;
+  const ticks=[];
+  let readBytes=0;
+  let lastUiAt=0;
+  let isSorted=true;
+  let lastT=-Infinity;
+
+  function consumeLine(line){
+    if(!line)return;
+    if(line.charCodeAt(line.length-1)===13)line=line.slice(0,-1);
+    if(!line.trim())return;
+    if(!firstLineSample){
+      line=line.replace(/^\uFEFF/,'');
+      firstLineSample=line;
+      const sep=line.includes('\t')?'\t':',';
+      parser=createLineParser(sep,line);
+      if(parser.hasHeader){skippedHeader=true;return;}
+    }
+    if(parser.hasHeader&&!skippedHeader){skippedHeader=true;return;}
+    const row=parser.parseLine(line);
+    if(!row)return;
+    if(row[0]<lastT)isSorted=false;
+    else if(row[0]===lastT)return; // instant skip duplicate in sorted stream
+    lastT=row[0];
+    ticks.push(row);
+    // Sliding window cap when maxBars is active & data is chronological
+    if(maxBars>0&&isSorted&&ticks.length>maxBars*2){
+      ticks.splice(0,ticks.length-maxBars);
+    }
+  }
+
+  if(file.stream&&typeof ReadableStream!=='undefined'){
+    const reader=file.stream().getReader();
+    while(true){
+      const{done,value}=await reader.read();
+      if(done)break;
+      readBytes+=value.byteLength;
+      buffer+=decoder.decode(value,{stream:true});
+      let start=0,nl;
+      while((nl=buffer.indexOf('\n',start))!==-1){
+        consumeLine(buffer.slice(start,nl));
+        start=nl+1;
+      }
+      buffer=start>0?buffer.slice(start):buffer;
+
+      const now=Date.now();
+      if(onProgress&&now-lastUiAt>200){
+        lastUiAt=now;
+        onProgress(Math.min(99,Math.round(readBytes/Math.max(1,file.size)*100)),ticks.length,firstLineSample);
+        await new Promise(r=>setTimeout(r,0));
+      }
+    }
+    buffer+=decoder.decode();
+    if(buffer)consumeLine(buffer);
+    return{ticks:finalizeTicks(ticks,isSorted,maxBars),firstLine:firstLineSample};
+  }else{
+    // Fallback for older browsers without Blob.stream()
+    const txt=await new Promise((res,rej)=>{
+      const r=new FileReader();
+      r.onload=()=>res(r.result);
+      r.onerror=()=>rej(r.error||new Error('Lỗi đọc file'));
+      r.readAsText(file,'UTF-8');
+    });
+    const firstLine=(txt.split(/\r?\n/).find(l=>l.trim())||'').replace(/^\uFEFF/,'');
+    const parsed=parseCSV(txt);
+    return{ticks:maxBars>0&&parsed.length>maxBars?parsed.slice(parsed.length-maxBars):parsed,firstLine};
+  }
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -618,15 +825,16 @@ function openImportCSV(id){
       <span style="font-size:10px;color:#484f58">hoặc kéo thả file vào đây</span>
     </div>
     <input type="file" id="csv-file" accept=".csv,.txt" style="display:none">
-    <div id="csv-status" style="margin-top:8px;font-size:11px;color:#8b949e;min-height:20px;line-height:1.6;"></div>
+    <div id="csv-status" style="margin-top:8px;font-size:11px;color:#8b949e;min-height:20px;line-height:1.6;white-space:pre-line;"></div>
     <div class="m-row" style="margin-top:8px;">
-      <label>Giới hạn số bars (IndexedDB hỗ trợ dữ liệu lớn)</label>
+      <label>Giới hạn số bars (trên iPhone nên chọn ≤ 1,000,000 nếu file quá lớn)</label>
       <select class="m-inp" id="csv-maxbars" style="font-size:14px;">
         <option value="0" selected>Toàn bộ (không giới hạn)</option>
+        <option value="1000000">1,000,000 bars mới nhất (~3.8 năm 1m)</option>
+        <option value="500000">500,000 bars mới nhất (~1.9 năm 1m)</option>
         <option value="100000">100,000 bars mới nhất (~370 ngày 1m)</option>
         <option value="50000">50,000 bars mới nhất (~185 ngày 1m)</option>
         <option value="20000">20,000 bars mới nhất (~74 ngày 1m)</option>
-        <option value="10000">10,000 bars mới nhất</option>
       </select>
     </div>
     <div class="m-row">
@@ -644,69 +852,77 @@ function openImportCSV(id){
     const fileEl=document.getElementById('csv-file');
     const dropEl=document.getElementById('csv-drop');
     const statusEl=document.getElementById('csv-status');
+    let importing=false;
 
-    function processFile(file){
+    async function processFile(file){
+      if(importing)return;
+      importing=true;
+      const sizeMB=(file.size/1024/1024).toFixed(1);
       statusEl.style.color='#8b949e';
-      statusEl.textContent=`Đang đọc file (${(file.size/1024/1024).toFixed(1)} MB)...`;
-      const reader=new FileReader();
-      reader.onload=e=>{
-        statusEl.textContent='Đang parse CSV...';
-        // Use setTimeout to let UI update
-        setTimeout(()=>{
-          try{
-            let ticks=parseCSV(e.target.result);
-            if(!ticks.length){
-              statusEl.style.color='#f85149';
-              statusEl.textContent='⚠ Không parse được. Kiểm tra định dạng file.\n'
-                +'Dòng đầu file: '+e.target.result.split('\n')[0];
-              return;
-            }
+      statusEl.textContent=`Đang đọc stream (${sizeMB} MB)...`;
 
-            // Apply max-bars limit (keep newest)
-            const maxBars=parseInt(document.getElementById('csv-maxbars').value)||0;
-            const origCount=ticks.length;
-            if(maxBars>0&&ticks.length>maxBars){
-              ticks=ticks.slice(ticks.length-maxBars);
-            }
+      try{
+        const maxBars=parseInt(document.getElementById('csv-maxbars').value)||0;
+        const mode=document.getElementById('csv-mode').value;
 
-            const mode=document.getElementById('csv-mode').value;
-            let finalTicks=ticks;
-            if(mode==='append'&&sym.ticks.length){
-              const existMap=new Map(sym.ticks.map(t=>[t[0],t]));
-              ticks.forEach(t=>{if(!existMap.has(t[0]))existMap.set(t[0],t);});
-              finalTicks=Array.from(existMap.values()).sort((a,b)=>a[0]-b[0]);
-            }
+        // Free old ticks early in replace mode so peak RAM stays minimal on iOS
+        const oldTicks=sym.ticks;
+        const oldChunkCount=sym._chunkCount||0;
+        if(mode==='replace'){
+          sym.ticks=[];
+          if(activeSymId===sym.id){baseTicks=[];candles=[];}
+        }
 
-            // Save full history in IndexedDB instead of LocalStorage.
-            const estMB=(finalTicks.length*64/1024/1024).toFixed(1); // rough estimate; avoid building another huge JSON string
-            statusEl.style.color='#f0883e';
-            statusEl.textContent=`Đang lưu ${finalTicks.length.toLocaleString()} bars (~${estMB} MB) vào IndexedDB...`;
+        const{ticks,firstLine}=await parseCSVFileStream(file,maxBars,(pct,count)=>{
+          statusEl.textContent=`Đang đọc & parse CSV (${sizeMB} MB)... ${pct}% (${count.toLocaleString()} bars)`;
+        });
 
-            setTimeout(async()=>{
-              const oldTicks=sym.ticks;
-              sym.ticks=finalTicks;
-              try{
-                await saveSymbols(symbols,true);
-                const dateRange=`${fmtDate(finalTicks[0][0])} → ${fmtDate(finalTicks[finalTicks.length-1][0])}`;
-                const trimNote=maxBars>0&&origCount>maxBars?` (đã trim từ ${origCount.toLocaleString()})`:'';
-                statusEl.style.color='#3fb950';
-                statusEl.textContent=`✓ Import OK: ${finalTicks.length.toLocaleString()} bars${trimNote}\n${dateRange}\nĐã lưu bền vững trong IndexedDB.`;
-                renderSymList();rebuildSymSel();
-                if(activeSymId===sym.id)loadActiveSymbol();
-              }catch(err){
-                sym.ticks=oldTicks;
-                statusEl.style.color='#f85149';
-                statusEl.textContent='⚠ Không lưu được vào IndexedDB: '+(err?.message||err)+'\nDữ liệu cũ vẫn được giữ nguyên.';
-              }
-            },50);
-          }catch(err){
-            statusEl.style.color='#f85149';
-            statusEl.textContent='⚠ Lỗi parse: '+err.message;
-          }
-        },50);
-      };
-      reader.onerror=()=>{statusEl.style.color='#f85149';statusEl.textContent='⚠ Lỗi đọc file.';};
-      reader.readAsText(file,'UTF-8');
+        if(!ticks.length){
+          if(mode==='replace')sym.ticks=oldTicks;
+          statusEl.style.color='#f85149';
+          statusEl.textContent='⚠ Không parse được. Kiểm tra định dạng file.'
+            +(firstLine?'\nDòng đầu file: '+firstLine:'');
+          importing=false;
+          return;
+        }
+
+        let finalTicks=ticks;
+        if(mode==='append'&&oldTicks.length){
+          statusEl.textContent=`Đang gộp ${oldTicks.length.toLocaleString()} + ${ticks.length.toLocaleString()} bars...`;
+          await new Promise(r=>setTimeout(r,0));
+          const combined=oldTicks.concat(ticks);
+          finalTicks=finalizeTicks(combined,false,maxBars);
+        }
+
+        const estMB=(finalTicks.length*64/1024/1024).toFixed(1);
+        statusEl.style.color='#f0883e';
+        statusEl.textContent=`Đang lưu ${finalTicks.length.toLocaleString()} bars (~${estMB} MB) theo từng chunk vào IndexedDB...`;
+        await new Promise(r=>setTimeout(r,0));
+
+        sym.ticks=finalTicks;
+        sym._chunkCount=oldChunkCount;
+        try{
+          await writeSymbolChunksToDB(sym,(pct,cur,tot)=>{
+            statusEl.textContent=`Đang lưu IndexedDB... ${pct}% (chunk ${cur}/${tot} · ${finalTicks.length.toLocaleString()} bars)`;
+          });
+          const dateRange=`${fmtDate(finalTicks[0][0])} → ${fmtDate(finalTicks[finalTicks.length-1][0])}`;
+          statusEl.style.color='#3fb950';
+          statusEl.textContent=`✓ Import OK: ${finalTicks.length.toLocaleString()} bars\n${dateRange}\nĐã lưu bền vững trong IndexedDB.`;
+          renderSymList();rebuildSymSel();
+          if(activeSymId===sym.id)loadActiveSymbol();
+        }catch(err){
+          sym.ticks=oldTicks;
+          sym._chunkCount=oldChunkCount;
+          if(activeSymId===sym.id)loadActiveSymbol();
+          statusEl.style.color='#f85149';
+          statusEl.textContent='⚠ Không lưu được vào IndexedDB: '+(err?.message||err)+'\nDữ liệu cũ vẫn được giữ nguyên.';
+        }
+      }catch(err){
+        statusEl.style.color='#f85149';
+        statusEl.textContent='⚠ Lỗi xử lý file: '+(err?.message||err);
+      }finally{
+        importing=false;
+      }
     }
 
     fileEl.addEventListener('change',e=>{if(e.target.files[0])processFile(e.target.files[0]);});
@@ -719,7 +935,10 @@ function openImportCSV(id){
 function deleteSymbol(id){
   if(!confirm('Xóa symbol này? Data CSV sẽ bị xóa khỏi IndexedDB.'))return;
   if(replayMode&&activeSymId===id)exitReplay();
-  symbols=symbols.filter(s=>s.id!==id);saveSymbols(symbols);
+  const removed=symbols.find(s=>s.id===id);
+  symbols=symbols.filter(s=>s.id!==id);
+  deleteSymbolChunksFromDB(removed).catch(()=>{});
+  saveSymbols(symbols);
   if(activeSymId===id){
     activeSymId=symbols[0]?.id||null;LS.set('bt_sym_id',activeSymId);
     renderSymList();rebuildSymSel();loadActiveSymbol(); // loads next symbol (or clears chart if none)
@@ -1555,10 +1774,8 @@ function replayRandom(){
   replayPause();
   const minIdx=REPLAY_MIN_BARS,maxIdx=baseTicks.length-1;
   if(maxIdx<=minIdx)return;
-  // Force 1m TF
-  tfMin=1;document.getElementById('tf-sel').value='1';
   const idx=Math.floor(Math.random()*(maxIdx-minIdx)+minIdx);
-  replayBaseIdx=idx; // no forward snap — exact 1m bar
+  replayBaseIdx=idx; // keep selected tfMin; patchCurrentCandle() handles partial candle
   anchorIndex=0;
   rebuildReplayCandles();
   updPriceUI(currentPrice);updatePosPanel();updateReplayProgress();draw();
